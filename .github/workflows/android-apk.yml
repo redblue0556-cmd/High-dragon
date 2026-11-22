@@ -5,6 +5,11 @@ on:
     branches: [ main, master ]
     tags: [ 'v*' ]
   workflow_dispatch:
+    inputs:
+      ws_url:
+        description: 'WebSocket URL untuk Mabar Online (contoh: wss://domain-anda/ws)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -23,10 +28,10 @@ jobs:
           node-version: '22'
 
       - name: Setup Java 21
-  uses: actions/setup-java@v4
-  with:
-    distribution: 'temurin'
-    java-version: '21'
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
 
       - name: Install dependencies
         run: npm install --legacy-peer-deps
@@ -36,7 +41,7 @@ jobs:
 
       - name: Build web bundle for APK
         env:
-          VITE_WS_URL: ${{ vars.VITE_WS_URL || 'wss://highdragon.com/ws' }}
+          VITE_WS_URL: ${{ inputs.ws_url || vars.VITE_WS_URL || 'wss://highdragon.com/ws' }}
         run: npm run build
 
       - name: Initialize & sync Capacitor Android project
@@ -50,7 +55,7 @@ jobs:
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if ! grep -q 'screenOrientation' "$MANIFEST"; then
-            sed -i 's/<activity /<activity android:screenOrientation="sensorLandscape" /' "$MANIFEST"
+            node -e 'const fs=require("fs");const f=process.argv[1];const s=fs.readFileSync(f,"utf8").replace(/<activity\b/,"<activity android:screenOrientation=\"sensorLandscape\"");fs.writeFileSync(f,s);' "$MANIFEST"
           fi
           for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
             mkdir -p "android/app/src/main/res/$dir"
