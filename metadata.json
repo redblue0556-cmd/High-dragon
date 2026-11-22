@@ -1,0 +1,6 @@
+{
+  "name": "Project: High Dragon",
+  "description": "2.5D turn-based ballistics and physics arcade duel set in Dragon Spire HQ and the Volcanic Dragon's Maw.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

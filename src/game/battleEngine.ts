@@ -1,0 +1,1567 @@
+import { gameAudio } from './audio';
+import { ARENA_BG_URL, CHARACTERS, WEAPONS } from './catalog';
+import {
+  createRagdollFromCharacter,
+  drawCharacterRig,
+  drawRagdollLimbs,
+  drawSwoopingDragonFinisher,
+  drawWeaponSprite,
+  RagdollLimb,
+} from './characterRenderer';
+import {
+  AiDifficulty,
+  BattleHudSnapshot,
+  BattleMode,
+  BattleSummary,
+  CharacterId,
+  WeaponId,
+} from './types';
+
+interface FighterState {
+  id: 'P1' | 'P2';
+  charId: CharacterId;
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  hp: number;
+  maxHp: number;
+  weaponId: WeaponId;
+  hitFlash: number;
+  throwSwing: number;
+  dot: { type: 'poison' | 'burn'; damage: number; turns: number } | null;
+  lastShot: { angleDeg: number; powerPct: number } | null;
+  ragdoll: RagdollLimb[] | null;
+}
+
+interface ProjectileState {
+  owner: 'P1' | 'P2';
+  weaponId: WeaponId;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  bouncesLeft: number;
+  trail: { x: number; y: number; alpha: number }[];
+  launchX: number;
+  active: boolean;
+}
+
+interface StuckWeapon {
+  weaponId: WeaponId;
+  x: number;
+  y: number;
+  angle: number;
+}
+
+interface DestructibleProp {
+  id: string;
+  kind: 'pillar' | 'crate';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+}
+
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  alpha: number;
+  life: number;
+  maxLife: number;
+  gravity: number;
+  kind: 'spark' | 'smoke' | 'debris' | 'ember';
+  angle?: number;
+  angVel?: number;
+}
+
+interface FloatingText {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  scale: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface BattleConfig {
+  mode: BattleMode;
+  aiDifficulty: AiDifficulty;
+  p1CharId: CharacterId;
+  p1WeaponId: WeaponId;
+  p2CharId: CharacterId;
+  p2WeaponId: WeaponId;
+  localSlot?: 'P1' | 'P2';
+  initialWind?: number;
+  onLocalFire?: (angleDeg: number, powerPct: number, weaponId: WeaponId) => void;
+  onLocalSwitchWeapon?: (weaponId: WeaponId) => void;
+  onLocalAimSync?: (angleDeg: number, powerPct: number, pulling: boolean) => void;
+}
+
+const WORLD_WIDTH = 2200;
+const WORLD_HEIGHT = 960;
+const GRAVITY = 780;
+const MAX_LAUNCH_SPEED = 1320;
+const METERS_PER_PX = 1 / 34;
+
+export class BattleEngine {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private config: BattleConfig;
+  private onHudUpdate: (hud: BattleHudSnapshot) => void;
+  private onMatchComplete: (summary: BattleSummary) => void;
+
+  private bgImage: HTMLImageElement | null = null;
+  private rafId: number | null = null;
+  private lastTimestamp = 0;
+  private worldTime = 0;
+  private isPaused = false;
+  private destroyed = false;
+
+  // Turn & Simulation State
+  private turn: 'P1' | 'P2' = 'P1';
+  private phase: BattleHudSnapshot['phase'] = 'AIM';
+  private round = 1;
+  private wind = 1.8; // m/s
+  private phaseTimer = 0;
+  private hitstopTimer = 0;
+  private slowMoTimer = 0;
+  private slowMoDuration = 3.6;
+  private finisherWinner: 'P1' | 'P2' | null = null;
+  private finisherTarget: { x: number; y: number } | null = null;
+  private timeScale = 1;
+  private bannerText: string | null = 'ROUND 1';
+  private bannerTimer = 1.4;
+  private pendingServerWind: number | null = null;
+  private remotePulling = false;
+  private lastAimSyncSent = 0;
+
+  private p1!: FighterState;
+  private p2!: FighterState;
+  private projectile: ProjectileState | null = null;
+  private stuckWeapons: StuckWeapon[] = [];
+  private destructibles: DestructibleProp[] = [];
+  private particles: Particle[] = [];
+  private floatingTexts: FloatingText[] = [];
+  private ambientEmbers: { x: number; y: number; vx: number; vy: number; r: number; a: number }[] = [];
+  private dragonFlyX = -200;
+
+  // Camera State
+  private camX = 320;
+  private camY = 470;
+  private camZoom = 1.0;
+  private targetCamX = 320;
+  private targetCamY = 470;
+  private targetCamZoom = 1.0;
+  private shakeIntensity = 0;
+
+  // Aiming State (Mouse drag + Keyboard)
+  private isDragging = false;
+  private dragStart = { x: 0, y: 0 };
+  private dragCurrent = { x: 0, y: 0 };
+  private aimAngleDeg = 34;
+  private aimPowerPct = 68;
+  private keysHeld = new Set<string>();
+
+  // AI State
+  private aiThinkTimer = 0;
+  private aiTargetAngle = 35;
+  private aiTargetPower = 70;
+
+  // Match Telemetry
+  private stats = {
+    p1DamageDealt: 0,
+    p2DamageDealt: 0,
+    p1Headshots: 0,
+    p1ShotsHit: 0,
+    p1ShotsFired: 0,
+    destructiblesBroken: 0,
+    maxDistanceMeters: 0,
+  };
+  private summaryDispatched = false;
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    config: BattleConfig,
+    onHudUpdate: (hud: BattleHudSnapshot) => void,
+    onMatchComplete: (summary: BattleSummary) => void
+  ) {
+    this.canvas = canvas;
+    const context = canvas.getContext('2d');
+    if (!context) {
+      throw new Error('Could not initialize 2D battle canvas');
+    }
+    this.ctx = context;
+    this.config = config;
+    this.onHudUpdate = onHudUpdate;
+    this.onMatchComplete = onMatchComplete;
+
+    const img = new Image();
+    img.src = ARENA_BG_URL;
+    img.onload = () => {
+      this.bgImage = img;
+    };
+
+    this.initMatch();
+    this.bindEvents();
+  }
+
+  private initMatch(): void {
+    const p1Def = CHARACTERS[this.config.p1CharId];
+    const p2Def = CHARACTERS[this.config.p2CharId];
+
+    this.p1 = {
+      id: 'P1',
+      charId: this.config.p1CharId,
+      x: 295,
+      y: this.getGroundYAt(295),
+      facing: 1,
+      hp: p1Def.maxHp,
+      maxHp: p1Def.maxHp,
+      weaponId: this.config.p1WeaponId,
+      hitFlash: 0,
+      throwSwing: 0,
+      dot: null,
+      lastShot: null,
+      ragdoll: null,
+    };
+
+    this.p2 = {
+      id: 'P2',
+      charId: this.config.p2CharId,
+      x: 1905,
+      y: this.getGroundYAt(1905),
+      facing: -1,
+      hp: p2Def.maxHp,
+      maxHp: p2Def.maxHp,
+      weaponId: this.config.p2WeaponId,
+      hitFlash: 0,
+      throwSwing: 0,
+      dot: null,
+      lastShot: null,
+      ragdoll: null,
+    };
+
+    this.destructibles = [
+      {
+        id: 'pillar_left',
+        kind: 'pillar',
+        x: 680,
+        y: this.getGroundYAt(680),
+        width: 44,
+        height: 112,
+        hp: 75,
+        maxHp: 75,
+        hitFlash: 0,
+      },
+      {
+        id: 'crate_mid',
+        kind: 'crate',
+        x: 1100,
+        y: this.getGroundYAt(1100),
+        width: 50,
+        height: 50,
+        hp: 45,
+        maxHp: 45,
+        hitFlash: 0,
+      },
+      {
+        id: 'pillar_right',
+        kind: 'pillar',
+        x: 1510,
+        y: this.getGroundYAt(1510),
+        width: 44,
+        height: 116,
+        hp: 75,
+        maxHp: 75,
+        hitFlash: 0,
+      },
+    ];
+
+    this.ambientEmbers = Array.from({ length: 45 }, () => ({
+      x: Math.random() * WORLD_WIDTH,
+      y: 200 + Math.random() * 680,
+      vx: (Math.random() - 0.5) * 28,
+      vy: -25 - Math.random() * 45,
+      r: 1.5 + Math.random() * 2.8,
+      a: 0.35 + Math.random() * 0.55,
+    }));
+
+    this.turn = 'P1';
+    this.phase =
+      this.config.mode === 'ONLINE_MABAR' && this.config.localSlot === 'P2'
+        ? 'REMOTE_WAIT'
+        : 'AIM';
+    this.round = 1;
+    this.wind =
+      this.config.initialWind !== undefined ? this.config.initialWind : this.rollWind();
+    const focusStart =
+      this.config.mode === 'ONLINE_MABAR' && this.config.localSlot === 'P2' ? this.p2 : this.p1;
+    this.camX = focusStart.x + focusStart.facing * 210;
+    this.camY = 470;
+    this.camZoom = 1.05;
+    this.emitHud();
+  }
+
+  private getGroundYAt(x: number): number {
+    if (x < 540) return 592;
+    if (x > 1660) return 592;
+    const t = (x - 540) / (1660 - 540);
+    const sag = Math.sin(t * Math.PI) * 34;
+    return 596 + sag;
+  }
+
+  private rollWind(): number {
+    const raw = Math.random() * 14 - 7;
+    return Math.round(raw * 10) / 10;
+  }
+
+  public start(): void {
+    this.lastTimestamp = performance.now();
+    const tick = (now: number) => {
+      if (this.destroyed) return;
+      const rawDt = (now - this.lastTimestamp) / 1000;
+      this.lastTimestamp = now;
+      const clampedDt = Math.min(Math.max(rawDt, 0), 0.05);
+      this.update(clampedDt);
+      this.render();
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  public dispose(): void {
+    this.destroyed = true;
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+    }
+    this.unbindEvents();
+  }
+
+  public setPaused(paused: boolean): void {
+    this.isPaused = paused;
+    this.emitHud();
+  }
+
+  private canLocalControl(): boolean {
+    if (this.phase !== 'AIM') return false;
+    if (this.config.mode === 'VS_AI' && this.turn === 'P2') return false;
+    if (this.config.mode === 'ONLINE_MABAR' && this.turn !== this.config.localSlot) return false;
+    return true;
+  }
+
+  public switchPlayerWeapon(weaponId: WeaponId): void {
+    if (!this.canLocalControl()) return;
+    const active = this.turn === 'P1' ? this.p1 : this.p2;
+    active.weaponId = weaponId;
+    gameAudio.playBladeClink();
+    if (this.config.mode === 'ONLINE_MABAR') {
+      this.config.onLocalSwitchWeapon?.(weaponId);
+    }
+    this.emitHud();
+  }
+
+  public applyRemoteWeaponSwitch(slot: 'P1' | 'P2', weaponId: WeaponId): void {
+    const fighter = slot === 'P1' ? this.p1 : this.p2;
+    fighter.weaponId = weaponId;
+    this.emitHud();
+  }
+
+  public applyRemoteAim(slot: 'P1' | 'P2', angleDeg: number, powerPct: number, pulling: boolean): void {
+    if (this.turn !== slot || this.phase !== 'REMOTE_WAIT') return;
+    this.aimAngleDeg = angleDeg;
+    this.aimPowerPct = powerPct;
+    this.remotePulling = pulling;
+  }
+
+  public applyRemoteShot(
+    owner: 'P1' | 'P2',
+    angleDeg: number,
+    powerPct: number,
+    weaponId: WeaponId,
+    nextWind: number
+  ): void {
+    const shooter = owner === 'P1' ? this.p1 : this.p2;
+    shooter.weaponId = weaponId;
+    this.pendingServerWind = nextWind;
+    this.remotePulling = false;
+    this.fireProjectile(owner, angleDeg, powerPct, true);
+  }
+
+  public setPendingServerWind(wind: number): void {
+    this.pendingServerWind = wind;
+  }
+
+  private handlePointerDown = (e: PointerEvent) => {
+    if (this.isPaused || !this.canLocalControl()) return;
+    const rect = this.canvas.getBoundingClientRect();
+    this.isDragging = true;
+    this.dragStart = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    this.dragCurrent = { ...this.dragStart };
+    this.canvas.setPointerCapture(e.pointerId);
+    gameAudio.playBladeClink();
+    this.emitHud();
+  };
+
+  private handlePointerMove = (e: PointerEvent) => {
+    if (!this.isDragging) return;
+    const rect = this.canvas.getBoundingClientRect();
+    this.dragCurrent = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+
+    const active = this.turn === 'P1' ? this.p1 : this.p2;
+    const dx = this.dragStart.x - this.dragCurrent.x;
+    const dy = this.dragStart.y - this.dragCurrent.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist > 8) {
+      const maxDragDist = Math.max(92, Math.min(165, rect.height * 0.36));
+      const dirX = dx * active.facing;
+      const clampedX = Math.max(8, dirX);
+      const rawAngle = (Math.atan2(-dy, clampedX) * 180) / Math.PI;
+      this.aimAngleDeg = Math.round(Math.max(4, Math.min(82, rawAngle)));
+      this.aimPowerPct = Math.round(Math.max(15, Math.min(100, (dist / maxDragDist) * 100)));
+      if (this.config.mode === 'ONLINE_MABAR') {
+        const now = performance.now();
+        if (now - this.lastAimSyncSent > 80) {
+          this.lastAimSyncSent = now;
+          this.config.onLocalAimSync?.(this.aimAngleDeg, this.aimPowerPct, true);
+        }
+      }
+      this.emitHud();
+    }
+  };
+
+  private handlePointerUp = (e: PointerEvent) => {
+    if (!this.isDragging) return;
+    this.isDragging = false;
+    if (this.canvas.hasPointerCapture(e.pointerId)) {
+      this.canvas.releasePointerCapture(e.pointerId);
+    }
+    const dist = Math.hypot(
+      this.dragStart.x - this.dragCurrent.x,
+      this.dragStart.y - this.dragCurrent.y
+    );
+    if (dist > 18 && this.canLocalControl()) {
+      this.fireProjectile(this.turn, this.aimAngleDeg, this.aimPowerPct);
+    } else {
+      if (this.config.mode === 'ONLINE_MABAR') {
+        this.config.onLocalAimSync?.(this.aimAngleDeg, this.aimPowerPct, false);
+      }
+      this.emitHud();
+    }
+  };
+
+  private handleKeyDown = (e: KeyboardEvent) => {
+    if (this.isPaused) return;
+    this.keysHeld.add(e.code);
+
+    if ((e.code === 'Space' || e.code === 'Enter') && this.canLocalControl()) {
+      e.preventDefault();
+      this.fireProjectile(this.turn, this.aimAngleDeg, this.aimPowerPct);
+    }
+  };
+
+  private handleKeyUp = (e: KeyboardEvent) => {
+    this.keysHeld.delete(e.code);
+  };
+
+  private handleBlur = () => {
+    this.keysHeld.clear();
+    this.isDragging = false;
+  };
+
+  private bindEvents(): void {
+    this.canvas.addEventListener('pointerdown', this.handlePointerDown);
+    this.canvas.addEventListener('pointermove', this.handlePointerMove);
+    this.canvas.addEventListener('pointerup', this.handlePointerUp);
+    this.canvas.addEventListener('pointercancel', this.handlePointerUp);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleBlur);
+  }
+
+  private unbindEvents(): void {
+    this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
+    this.canvas.removeEventListener('pointermove', this.handlePointerMove);
+    this.canvas.removeEventListener('pointerup', this.handlePointerUp);
+    this.canvas.removeEventListener('pointercancel', this.handlePointerUp);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleBlur);
+  }
+
+  private fireProjectile(
+    shooterId: 'P1' | 'P2',
+    angleDeg: number,
+    powerPct: number,
+    fromRemote = false
+  ): void {
+    const shooter = shooterId === 'P1' ? this.p1 : this.p2;
+    const weapon = WEAPONS[shooter.weaponId];
+    if (this.config.mode === 'ONLINE_MABAR' && !fromRemote) {
+      this.config.onLocalFire?.(angleDeg, powerPct, shooter.weaponId);
+    }
+
+    const rad = (angleDeg * Math.PI) / 180;
+    const speed = MAX_LAUNCH_SPEED * (powerPct / 100) * weapon.speedMultiplier;
+
+    const launchX = shooter.x + shooter.facing * 24;
+    const launchY = shooter.y - 78;
+
+    this.projectile = {
+      owner: shooterId,
+      weaponId: shooter.weaponId,
+      x: launchX,
+      y: launchY,
+      vx: Math.cos(rad) * speed * shooter.facing,
+      vy: -Math.sin(rad) * speed,
+      angle: shooter.facing === 1 ? -rad : Math.PI + rad,
+      bouncesLeft: weapon.bounces,
+      trail: [],
+      launchX: shooter.x,
+      active: true,
+    };
+
+    shooter.throwSwing = 1;
+    shooter.lastShot = { angleDeg: Math.round(angleDeg), powerPct: Math.round(powerPct) };
+    if (shooterId === 'P1') {
+      this.stats.p1ShotsFired += 1;
+    }
+
+    this.phase = 'PROJECTILE';
+    gameAudio.playThrowWhoosh(weapon.category, powerPct);
+    this.emitHud();
+  }
+
+  private planAiTurn(): void {
+    const weapon = WEAPONS[this.p2.weaponId];
+    const dx = Math.abs(this.p2.x - this.p1.x);
+    const desiredAngle = 28 + Math.random() * 24;
+    const rad = (desiredAngle * Math.PI) / 180;
+    const effG = GRAVITY * weapon.gravityScale;
+
+    const sin2 = Math.max(0.35, Math.sin(2 * rad));
+    let vIdeal = Math.sqrt((dx * effG) / sin2);
+    const windAssist = -this.wind * 24 * weapon.windFactor;
+    vIdeal -= windAssist * 0.7;
+
+    const idealPower = (vIdeal / (MAX_LAUNCH_SPEED * weapon.speedMultiplier)) * 100;
+    const spread =
+      this.config.aiDifficulty === 'Acolyte'
+        ? 11
+        : this.config.aiDifficulty === 'Warlord'
+          ? 6
+          : 2.5;
+    const angleNoise = (Math.random() - 0.5) * spread;
+    const powerNoise = (Math.random() - 0.5) * spread * 1.1;
+
+    this.aiTargetAngle = Math.max(12, Math.min(72, desiredAngle + angleNoise));
+    this.aiTargetPower = Math.max(32, Math.min(98, idealPower + powerNoise));
+    this.aimAngleDeg = this.aiTargetAngle;
+    this.aimPowerPct = this.aiTargetPower;
+    this.phase = 'AI_THINKING';
+    this.aiThinkTimer = 0.95;
+    this.emitHud();
+  }
+
+  private update(rawDt: number): void {
+    if (this.isPaused) return;
+
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer -= rawDt;
+      return;
+    }
+
+    if (this.phase === 'FINISHER_SLOWMO') {
+      this.slowMoTimer -= rawDt;
+      this.timeScale = 0.22;
+      if (this.slowMoTimer <= 0) {
+        this.phase = 'FINISHED';
+        this.timeScale = 1;
+        this.dispatchMatchSummary();
+        this.emitHud();
+      }
+    } else {
+      this.timeScale = 1;
+    }
+
+    const dt = rawDt * this.timeScale;
+    this.worldTime += dt;
+
+    if (this.bannerTimer > 0) {
+      this.bannerTimer -= rawDt;
+      if (this.bannerTimer <= 0) {
+        this.bannerText = null;
+        this.emitHud();
+      }
+    }
+
+    if (
+      this.phase === 'FINISHER_SLOWMO' &&
+      this.finisherTarget
+    ) {
+      // Spawn ongoing Dragonfire embers on the burning defeated fighter
+      if (Math.random() < 0.7) {
+        const focus = this.p1.hp <= 0 ? this.p1.ragdoll?.[0] : this.p2.ragdoll?.[0];
+        const fx = focus ? focus.x : this.finisherTarget.x;
+        const fy = focus ? focus.y : this.finisherTarget.y - 30;
+        this.particles.push({
+          x: fx + (Math.random() - 0.5) * 44,
+          y: fy + (Math.random() - 0.5) * 30,
+          vx: (Math.random() - 0.5) * 90,
+          vy: -80 - Math.random() * 140,
+          size: 4 + Math.random() * 6,
+          color: Math.random() > 0.4 ? '#f97316' : '#fef08a',
+          alpha: 1,
+          life: 0.55,
+          maxLife: 0.55,
+          gravity: -120,
+          kind: 'ember',
+        });
+      }
+    }
+
+    if (this.canLocalControl()) {
+      let changed = false;
+      if (this.keysHeld.has('ArrowUp') || this.keysHeld.has('KeyW')) {
+        this.aimAngleDeg = Math.min(82, this.aimAngleDeg + 42 * rawDt);
+        changed = true;
+      }
+      if (this.keysHeld.has('ArrowDown') || this.keysHeld.has('KeyS')) {
+        this.aimAngleDeg = Math.max(4, this.aimAngleDeg - 42 * rawDt);
+        changed = true;
+      }
+      if (this.keysHeld.has('ArrowRight') || this.keysHeld.has('KeyD')) {
+        this.aimPowerPct = Math.min(100, this.aimPowerPct + 48 * rawDt);
+        changed = true;
+      }
+      if (this.keysHeld.has('ArrowLeft') || this.keysHeld.has('KeyA')) {
+        this.aimPowerPct = Math.max(15, this.aimPowerPct - 48 * rawDt);
+        changed = true;
+      }
+      if (changed) this.emitHud();
+    }
+
+    if (this.phase === 'AI_THINKING') {
+      this.aiThinkTimer -= rawDt;
+      if (this.aiThinkTimer <= 0) {
+        this.fireProjectile('P2', this.aiTargetAngle, this.aiTargetPower);
+      }
+    }
+
+    for (const f of [this.p1, this.p2]) {
+      f.hitFlash = Math.max(0, f.hitFlash - rawDt * 4.5);
+      f.throwSwing = Math.max(0, f.throwSwing - dt * 2.8);
+      if (f.ragdoll) {
+        this.updateRagdoll(f.ragdoll, dt);
+      }
+    }
+
+    for (const prop of this.destructibles) {
+      prop.hitFlash = Math.max(0, prop.hitFlash - rawDt * 5);
+    }
+
+    if (this.phase === 'PROJECTILE' && this.projectile?.active) {
+      this.updateProjectile(dt);
+    }
+
+    if (this.phase === 'EFFECT_WAIT') {
+      this.phaseTimer -= rawDt;
+      if (this.phaseTimer <= 0) {
+        this.advanceTurn();
+      }
+    }
+
+    this.updateParticles(dt);
+    this.updateFloatingTexts(dt);
+
+    this.dragonFlyX += dt * 48;
+    if (this.dragonFlyX > WORLD_WIDTH + 300) {
+      this.dragonFlyX = -260;
+    }
+
+    for (const e of this.ambientEmbers) {
+      e.x += (e.vx + this.wind * 7) * dt;
+      e.y += e.vy * dt;
+      if (e.y < 80) {
+        e.y = 820;
+        e.x = Math.random() * WORLD_WIDTH;
+      }
+      if (e.x < 0) e.x = WORLD_WIDTH;
+      if (e.x > WORLD_WIDTH) e.x = 0;
+    }
+
+    this.updateCamera(rawDt);
+  }
+
+  private updateCamera(dt: number): void {
+    if (this.phase === 'FINISHER_SLOWMO' || this.phase === 'FINISHED') {
+      const loser = this.p1.hp <= 0 ? this.p1 : this.p2;
+      const focus = loser.ragdoll ? loser.ragdoll[0] : loser;
+      this.targetCamX = focus.x - 40;
+      this.targetCamY = Math.min(520, focus.y - 100);
+      this.targetCamZoom = 1.25;
+    } else if (this.phase === 'PROJECTILE' && this.projectile) {
+      this.targetCamX = this.projectile.x + this.projectile.vx * 0.14;
+      this.targetCamY = Math.min(540, Math.max(250, this.projectile.y));
+      this.targetCamZoom = 0.94;
+    } else {
+      const active = this.turn === 'P1' ? this.p1 : this.p2;
+      this.targetCamX = active.x + active.facing * 260;
+      this.targetCamY = 465;
+      this.targetCamZoom = 1.05;
+    }
+
+    const lerp = 1 - Math.exp(-5.5 * dt);
+    this.camX += (this.targetCamX - this.camX) * lerp;
+    this.camY += (this.targetCamY - this.camY) * lerp;
+    this.camZoom += (this.targetCamZoom - this.camZoom) * lerp;
+    this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 26);
+  }
+
+  private updateProjectile(dt: number): void {
+    const p = this.projectile!;
+    const weapon = WEAPONS[p.weaponId];
+    const subSteps = 3;
+    const stepDt = dt / subSteps;
+
+    for (let s = 0; s < subSteps; s++) {
+      if (!p.active) break;
+
+      const windAccel = this.wind * 42 * weapon.windFactor;
+      p.vx += windAccel * stepDt;
+      p.vy += GRAVITY * weapon.gravityScale * stepDt;
+
+      p.x += p.vx * stepDt;
+      p.y += p.vy * stepDt;
+
+      if (weapon.spinRate > 0) {
+        p.angle += weapon.spinRate * stepDt * (p.vx >= 0 ? 1 : -1);
+      } else {
+        p.angle = Math.atan2(p.vy, p.vx);
+      }
+
+      if (p.x < -120 || p.x > WORLD_WIDTH + 120 || p.y > WORLD_HEIGHT + 120) {
+        p.active = false;
+        this.phase = 'EFFECT_WAIT';
+        this.phaseTimer = 0.55;
+        this.spawnFloatingText(
+          Math.max(120, Math.min(WORLD_WIDTH - 120, p.x)),
+          620,
+          'MISS',
+          '#94a3b8',
+          1.0
+        );
+        return;
+      }
+
+      const target = p.owner === 'P1' ? this.p2 : this.p1;
+      const hitResult = this.checkFighterHit(p.x, p.y, target);
+      if (hitResult) {
+        this.resolveImpactOnFighter(p, target, hitResult.zone);
+        return;
+      }
+
+      for (let i = 0; i < this.destructibles.length; i++) {
+        const prop = this.destructibles[i];
+        if (
+          p.x >= prop.x - prop.width / 2 &&
+          p.x <= prop.x + prop.width / 2 &&
+          p.y >= prop.y - prop.height &&
+          p.y <= prop.y
+        ) {
+          this.resolveImpactOnProp(p, i);
+          return;
+        }
+      }
+
+      const groundY = this.getGroundYAt(p.x);
+      if (p.y >= groundY) {
+        if (p.bouncesLeft > 0) {
+          p.bouncesLeft -= 1;
+          p.y = groundY - 2;
+          p.vy = -Math.abs(p.vy) * 0.52;
+          p.vx *= 0.72;
+          gameAudio.playStoneImpact(false);
+          this.spawnBurst(p.x, groundY, '#7dd3fc', 8, 'spark');
+        } else {
+          this.resolveImpactOnGround(p, groundY);
+          return;
+        }
+      }
+    }
+
+    p.trail.push({ x: p.x, y: p.y, alpha: 1 });
+    if (p.trail.length > 26) p.trail.shift();
+    for (const tr of p.trail) tr.alpha *= 0.91;
+
+    if (p.weaponId === 'dragon_fireball' || p.weaponId === 'mini_rocket') {
+      this.particles.push({
+        x: p.x,
+        y: p.y,
+        vx: (Math.random() - 0.5) * 40,
+        vy: -20 - Math.random() * 40,
+        size: 3 + Math.random() * 4,
+        color: p.weaponId === 'dragon_fireball' ? '#fb923c' : '#cbd5e1',
+        alpha: 0.85,
+        life: 0.35,
+        maxLife: 0.35,
+        gravity: -30,
+        kind: p.weaponId === 'dragon_fireball' ? 'ember' : 'smoke',
+      });
+    }
+  }
+
+  private checkFighterHit(
+    px: number,
+    py: number,
+    f: FighterState
+  ): { zone: 'HEAD' | 'TORSO' | 'LEGS' } | null {
+    const headDist = Math.hypot(px - f.x, py - (f.y - 96));
+    if (headDist <= 18) return { zone: 'HEAD' };
+    if (Math.abs(px - f.x) <= 21 && py >= f.y - 84 && py <= f.y - 40) return { zone: 'TORSO' };
+    if (Math.abs(px - f.x) <= 22 && py > f.y - 40 && py <= f.y) return { zone: 'LEGS' };
+    return null;
+  }
+
+  private resolveImpactOnFighter(
+    p: ProjectileState,
+    target: FighterState,
+    zone: 'HEAD' | 'TORSO' | 'LEGS'
+  ): void {
+    p.active = false;
+    const shooter = p.owner === 'P1' ? this.p1 : this.p2;
+    const shooterDef = CHARACTERS[shooter.charId];
+    const weapon = WEAPONS[p.weaponId];
+
+    const isHeadshot = zone === 'HEAD';
+    let zoneMult = isHeadshot ? shooterDef.critMultiplier : zone === 'TORSO' ? 1.0 : 0.82;
+    if (shooter.charId === 'ignis' && weapon.category === 'Mystical') {
+      zoneMult *= 1.2;
+    }
+
+    const totalDamage = Math.round(weapon.damage * zoneMult);
+    target.hp = Math.max(0, target.hp - totalDamage);
+    target.hitFlash = 1;
+
+    if (weapon.dotType && weapon.dotDamage) {
+      target.dot = { type: weapon.dotType, damage: weapon.dotDamage, turns: 2 };
+    }
+
+    const distMeters = Math.round(Math.abs(target.x - p.launchX) * METERS_PER_PX);
+    if (p.owner === 'P1') {
+      this.stats.p1DamageDealt += totalDamage;
+      this.stats.p1ShotsHit += 1;
+      if (isHeadshot) this.stats.p1Headshots += 1;
+      this.stats.maxDistanceMeters = Math.max(this.stats.maxDistanceMeters, distMeters);
+    } else {
+      this.stats.p2DamageDealt += totalDamage;
+    }
+
+    this.hitstopTimer = isHeadshot ? 0.055 : 0.035;
+    this.shakeIntensity = weapon.blastRadius > 0 ? 18 : isHeadshot ? 13 : 8;
+
+    if (weapon.blastRadius > 0) {
+      gameAudio.playExplosion();
+      this.spawnBurst(p.x, p.y, weapon.coreColor, 28, 'spark');
+      this.spawnBurst(p.x, p.y, '#475569', 12, 'smoke');
+    } else {
+      gameAudio.playBodyHit(isHeadshot);
+      this.spawnBurst(p.x, p.y, isHeadshot ? '#fbbf24' : '#ef4444', 18, 'spark');
+      this.stuckWeapons.push({ weaponId: p.weaponId, x: p.x, y: p.y, angle: p.angle });
+    }
+
+    this.spawnFloatingText(
+      target.x,
+      target.y - 115,
+      isHeadshot ? `HEADSHOT -${totalDamage}!` : `-${totalDamage}`,
+      isHeadshot ? '#fbbf24' : '#f87171',
+      isHeadshot ? 1.35 : 1.05
+    );
+
+    if (target.hp <= 0) {
+      this.triggerFinisher(target, p.vx * 0.45 + target.facing * -220, -240);
+    } else {
+      this.phase = 'EFFECT_WAIT';
+      this.phaseTimer = 0.85;
+    }
+    this.emitHud();
+  }
+
+  private resolveImpactOnProp(p: ProjectileState, propIdx: number): void {
+    p.active = false;
+    const prop = this.destructibles[propIdx];
+    const weapon = WEAPONS[p.weaponId];
+    prop.hp -= weapon.destructPower;
+    prop.hitFlash = 1;
+
+    if (weapon.blastRadius > 0) {
+      this.applySplashDamage(p.x, p.y, weapon.blastRadius, weapon.damage * 0.7, p.owner);
+      gameAudio.playExplosion();
+    }
+
+    if (prop.hp <= 0) {
+      this.destructibles.splice(propIdx, 1);
+      this.stats.destructiblesBroken += 1;
+      gameAudio.playStoneImpact(true);
+      this.shakeIntensity = 14;
+      this.spawnBurst(
+        prop.x,
+        prop.y - prop.height * 0.5,
+        prop.kind === 'pillar' ? '#64748b' : '#92400e',
+        24,
+        'debris'
+      );
+      this.spawnFloatingText(prop.x, prop.y - prop.height - 10, 'SHATTERED!', '#fbbf24', 1.1);
+    } else {
+      gameAudio.playStoneImpact(false);
+      this.shakeIntensity = 7;
+      this.spawnBurst(p.x, p.y, '#cbd5e1', 12, 'debris');
+      if (weapon.blastRadius === 0) {
+        this.stuckWeapons.push({ weaponId: p.weaponId, x: p.x, y: p.y, angle: p.angle });
+      }
+    }
+
+    if (this.p1.hp <= 0 || this.p2.hp <= 0) return;
+    this.phase = 'EFFECT_WAIT';
+    this.phaseTimer = 0.7;
+    this.emitHud();
+  }
+
+  private resolveImpactOnGround(p: ProjectileState, groundY: number): void {
+    p.active = false;
+    const weapon = WEAPONS[p.weaponId];
+
+    if (weapon.blastRadius > 0) {
+      gameAudio.playExplosion();
+      this.shakeIntensity = 15;
+      this.spawnBurst(p.x, groundY, weapon.coreColor, 26, 'spark');
+      this.spawnBurst(p.x, groundY, '#64748b', 10, 'smoke');
+      this.applySplashDamage(p.x, groundY, weapon.blastRadius, weapon.damage * 0.75, p.owner);
+    } else {
+      gameAudio.playStoneImpact(false);
+      this.shakeIntensity = 5;
+      this.spawnBurst(p.x, groundY, '#94a3b8', 10, 'debris');
+      this.stuckWeapons.push({
+        weaponId: p.weaponId,
+        x: p.x,
+        y: groundY - 4,
+        angle: Math.atan2(p.vy, p.vx),
+      });
+    }
+
+    if (this.p1.hp <= 0 || this.p2.hp <= 0) return;
+    this.phase = 'EFFECT_WAIT';
+    this.phaseTimer = 0.7;
+    this.emitHud();
+  }
+
+  private applySplashDamage(
+    ex: number,
+    ey: number,
+    radius: number,
+    maxSplashDmg: number,
+    owner: 'P1' | 'P2'
+  ): void {
+    for (const f of [this.p1, this.p2]) {
+      const dist = Math.hypot(ex - f.x, ey - (f.y - 50));
+      if (dist <= radius + 24) {
+        const falloff = Math.max(0.3, 1 - dist / (radius + 30));
+        const dmg = Math.round(maxSplashDmg * falloff);
+        f.hp = Math.max(0, f.hp - dmg);
+        f.hitFlash = 1;
+        if (owner === 'P1' && f.id === 'P2') {
+          this.stats.p1DamageDealt += dmg;
+          this.stats.p1ShotsHit += 1;
+        }
+        this.spawnFloatingText(f.x, f.y - 108, `BLAST -${dmg}`, '#fb923c', 1.15);
+        if (f.hp <= 0) {
+          const dir = f.x >= ex ? 1 : -1;
+          this.triggerFinisher(f, dir * 320, -280);
+        }
+      }
+    }
+  }
+
+  private triggerFinisher(loser: FighterState, impulseX: number, impulseY: number): void {
+    loser.ragdoll = createRagdollFromCharacter(loser.x, loser.y, impulseX, impulseY);
+    this.finisherWinner = loser.id === 'P1' ? 'P2' : 'P1';
+    this.finisherTarget = { x: loser.x, y: loser.y };
+    this.phase = 'FINISHER_SLOWMO';
+    this.slowMoDuration = 3.6;
+    this.slowMoTimer = 3.6;
+    this.bannerText = 'DRAGON EXECUTION!';
+    this.bannerTimer = 3.6;
+    gameAudio.playFinisherSlowMo();
+    this.emitHud();
+  }
+
+  private advanceTurn(): void {
+    const nextTurn = this.turn === 'P1' ? 'P2' : 'P1';
+    if (nextTurn === 'P1') {
+      this.round += 1;
+      if (this.config.mode === 'ONLINE_MABAR' && this.pendingServerWind !== null) {
+        this.wind = this.pendingServerWind;
+        this.pendingServerWind = null;
+      } else {
+        this.wind = this.rollWind();
+      }
+    }
+    this.turn = nextTurn;
+    const active = this.turn === 'P1' ? this.p1 : this.p2;
+
+    if (active.dot && active.dot.turns > 0) {
+      const dmg = active.dot.damage;
+      const isPoison = active.dot.type === 'poison';
+      active.hp = Math.max(0, active.hp - dmg);
+      active.hitFlash = 0.8;
+      active.dot.turns -= 1;
+      if (active.dot.turns <= 0) active.dot = null;
+
+      this.spawnFloatingText(
+        active.x,
+        active.y - 115,
+        `${isPoison ? 'POISON' : 'BURN'} -${dmg}`,
+        isPoison ? '#34d399' : '#fb923c',
+        1.05
+      );
+      if (active.id === 'P2') {
+        this.stats.p1DamageDealt += dmg;
+      }
+
+      if (active.hp <= 0) {
+        this.triggerFinisher(active, -active.facing * 200, -180);
+        return;
+      }
+    }
+
+    if (this.config.mode === 'VS_AI' && this.turn === 'P2') {
+      this.planAiTurn();
+    } else if (this.config.mode === 'ONLINE_MABAR' && this.turn !== this.config.localSlot) {
+      this.phase = 'REMOTE_WAIT';
+      this.emitHud();
+    } else {
+      this.phase = 'AIM';
+      if (active.lastShot) {
+        this.aimAngleDeg = active.lastShot.angleDeg;
+        this.aimPowerPct = active.lastShot.powerPct;
+      }
+      this.emitHud();
+    }
+  }
+
+  private updateRagdoll(limbs: RagdollLimb[], dt: number): void {
+    for (const limb of limbs) {
+      limb.vy += GRAVITY * dt;
+      limb.x += limb.vx * dt;
+      limb.y += limb.vy * dt;
+      limb.angle += limb.angVel * dt;
+
+      if (limb.x < 540 || limb.x > 1660) {
+        const gy = this.getGroundYAt(limb.x);
+        if (limb.y > gy - 6) {
+          limb.y = gy - 6;
+          limb.vy = -Math.abs(limb.vy) * 0.35;
+          limb.vx *= 0.72;
+          limb.angVel *= 0.65;
+        }
+      }
+    }
+  }
+
+  private spawnBurst(
+    x: number,
+    y: number,
+    color: string,
+    count: number,
+    kind: Particle['kind']
+  ): void {
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 80 + Math.random() * 280;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 90,
+        size: kind === 'debris' ? 4 + Math.random() * 6 : 2.5 + Math.random() * 4.5,
+        color,
+        alpha: 1,
+        life: 0.45 + Math.random() * 0.45,
+        maxLife: 0.9,
+        gravity: kind === 'smoke' ? -40 : 520,
+        kind,
+        angle: Math.random() * Math.PI,
+        angVel: (Math.random() - 0.5) * 12,
+      });
+    }
+  }
+
+  private spawnFloatingText(
+    x: number,
+    y: number,
+    text: string,
+    color: string,
+    scale: number
+  ): void {
+    this.floatingTexts.push({
+      x,
+      y,
+      vy: -55,
+      text,
+      color,
+      scale,
+      life: 1.15,
+      maxLife: 1.15,
+    });
+  }
+
+  private updateParticles(dt: number): void {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const pt = this.particles[i];
+      pt.life -= dt;
+      if (pt.life <= 0) {
+        this.particles.splice(i, 1);
+        continue;
+      }
+      pt.vy += pt.gravity * dt;
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      if (pt.angle !== undefined && pt.angVel !== undefined) {
+        pt.angle += pt.angVel * dt;
+      }
+      pt.alpha = Math.max(0, pt.life / pt.maxLife);
+    }
+  }
+
+  private updateFloatingTexts(dt: number): void {
+    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+      const ft = this.floatingTexts[i];
+      ft.life -= dt;
+      if (ft.life <= 0) {
+        this.floatingTexts.splice(i, 1);
+        continue;
+      }
+      ft.y += ft.vy * dt;
+      ft.vy *= 0.96;
+    }
+  }
+
+  private dispatchMatchSummary(): void {
+    if (this.summaryDispatched) return;
+    this.summaryDispatched = true;
+    const winner: 'P1' | 'P2' = this.p2.hp <= 0 ? 'P1' : 'P2';
+    const mySlot = this.config.mode === 'ONLINE_MABAR' ? (this.config.localSlot ?? 'P1') : 'P1';
+    const isWin = winner === mySlot;
+    const earnedGold =
+      (isWin ? 140 : 45) + this.stats.p1Headshots * 25 + this.stats.destructiblesBroken * 15;
+    const earnedGems = isWin ? 4 + (this.stats.p1Headshots > 0 ? 2 : 0) : 1;
+
+    this.onMatchComplete({
+      winner,
+      p1CharacterId: this.p1.charId,
+      p2CharacterId: this.p2.charId,
+      roundsPlayed: this.round,
+      p1DamageDealt: this.stats.p1DamageDealt,
+      p2DamageDealt: this.stats.p2DamageDealt,
+      p1Headshots: this.stats.p1Headshots,
+      p1ShotsHit: this.stats.p1ShotsHit,
+      p1ShotsFired: this.stats.p1ShotsFired,
+      destructiblesBroken: this.stats.destructiblesBroken,
+      maxDistanceMeters: this.stats.maxDistanceMeters,
+      earnedGold,
+      earnedGems,
+    });
+  }
+
+  private emitHud(): void {
+    this.onHudUpdate({
+      turn: this.turn,
+      phase: this.phase,
+      round: this.round,
+      wind: this.wind,
+      p1Hp: this.p1.hp,
+      p1MaxHp: this.p1.maxHp,
+      p1WeaponId: this.p1.weaponId,
+      p1LastShot: this.p1.lastShot,
+      p1DotTurns: this.p1.dot ? { type: this.p1.dot.type, turns: this.p1.dot.turns } : null,
+      p2Hp: this.p2.hp,
+      p2MaxHp: this.p2.maxHp,
+      p2WeaponId: this.p2.weaponId,
+      p2LastShot: this.p2.lastShot,
+      p2DotTurns: this.p2.dot ? { type: this.p2.dot.type, turns: this.p2.dot.turns } : null,
+      aimPreview: {
+        angleDeg: Math.round(this.aimAngleDeg),
+        powerPct: Math.round(this.aimPowerPct),
+        active: this.canLocalControl(),
+      },
+      isPaused: this.isPaused,
+      bannerText: this.bannerText,
+    });
+  }
+
+  private render(): void {
+    const ctx = this.ctx;
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.fillStyle = '#0c0d12';
+    ctx.fillRect(0, 0, w, h);
+
+    if (this.bgImage) {
+      const parallaxOffset = (this.camX - WORLD_WIDTH / 2) * 0.14;
+      const scale = Math.max((w + 260) / this.bgImage.width, (h + 120) / this.bgImage.height);
+      const drawW = this.bgImage.width * scale;
+      const drawH = this.bgImage.height * scale;
+      ctx.drawImage(
+        this.bgImage,
+        w / 2 - drawW / 2 - parallaxOffset,
+        h / 2 - drawH / 2 - 20,
+        drawW,
+        drawH
+      );
+      ctx.fillStyle = 'rgba(10, 12, 18, 0.28)';
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    ctx.save();
+    const shakeX = (Math.random() - 0.5) * this.shakeIntensity;
+    const shakeY = (Math.random() - 0.5) * this.shakeIntensity;
+    const responsiveScale = Math.min(w / 1280, h / 660) * 1.04;
+    const zoom = this.camZoom * Math.max(0.54, responsiveScale);
+
+    ctx.translate(w / 2 + shakeX, h / 2 + shakeY);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-this.camX, -this.camY);
+
+    this.drawDistantDragon(ctx);
+
+    const magmaGlow = ctx.createLinearGradient(0, 620, 0, 960);
+    magmaGlow.addColorStop(0, 'rgba(234, 88, 12, 0)');
+    magmaGlow.addColorStop(0.55, 'rgba(234, 88, 12, 0.25)');
+    magmaGlow.addColorStop(1, 'rgba(249, 115, 22, 0.65)');
+    ctx.fillStyle = magmaGlow;
+    ctx.fillRect(480, 620, 1240, 340);
+
+    this.drawArenaTerrain(ctx);
+
+    for (const e of this.ambientEmbers) {
+      ctx.fillStyle = `rgba(251, 146, 60, ${e.a})`;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    for (const prop of this.destructibles) {
+      this.drawDestructibleProp(ctx, prop);
+    }
+
+    for (const sw of this.stuckWeapons) {
+      drawWeaponSprite(ctx, sw.weaponId, sw.x, sw.y, sw.angle, 0.85, this.worldTime);
+    }
+
+    for (const f of [this.p1, this.p2]) {
+      if (f.ragdoll) {
+        drawRagdollLimbs(
+          ctx,
+          f.charId,
+          f.ragdoll,
+          this.phase === 'FINISHER_SLOWMO' || this.phase === 'FINISHED',
+          this.worldTime
+        );
+      } else {
+        const isCurrent = this.turn === f.id;
+        const pulling =
+          isCurrent &&
+          ((this.phase === 'AIM' && this.isDragging) ||
+            this.phase === 'AI_THINKING' ||
+            (this.phase === 'REMOTE_WAIT' && this.remotePulling));
+        const isKiller = this.finisherWinner === f.id;
+        drawCharacterRig(ctx, f.charId, {
+          x: f.x,
+          y: f.y,
+          facing: f.facing,
+          aimAngleRad: (this.aimAngleDeg * Math.PI) / 180,
+          aimPull: pulling
+            ? this.phase === 'AI_THINKING'
+              ? 0.75
+              : this.aimPowerPct / 100
+            : 0,
+          throwSwing: f.throwSwing,
+          hitFlash: f.hitFlash,
+          flourishTimer: 0,
+          time: this.worldTime,
+          weaponId: f.weaponId,
+          hpRatio: f.hp / f.maxHp,
+          dotType: f.dot ? f.dot.type : null,
+          killerAura: isKiller ? 1 : 0,
+        });
+      }
+    }
+
+    // Swooping High Dragon descending to incinerate defeated fighter
+    if (
+      (this.phase === 'FINISHER_SLOWMO' || this.phase === 'FINISHED') &&
+      this.finisherTarget
+    ) {
+      const finisherProgress = Math.min(
+        1,
+        Math.max(0, 1 - this.slowMoTimer / this.slowMoDuration)
+      );
+      const loser = this.p1.hp <= 0 ? this.p1 : this.p2;
+      const focus = loser.ragdoll ? loser.ragdoll[0] : this.finisherTarget;
+      drawSwoopingDragonFinisher(
+        ctx,
+        focus.x,
+        Math.min(640, focus.y + 30),
+        finisherProgress,
+        this.worldTime
+      );
+    }
+
+    if (this.canLocalControl()) {
+      this.drawAimPreview(ctx);
+    }
+
+    if (this.projectile?.active) {
+      this.drawProjectile(ctx, this.projectile);
+    }
+
+    for (const pt of this.particles) {
+      ctx.save();
+      ctx.globalAlpha = pt.alpha;
+      ctx.translate(pt.x, pt.y);
+      if (pt.angle) ctx.rotate(pt.angle);
+      ctx.fillStyle = pt.color;
+      if (pt.kind === 'debris') {
+        ctx.fillRect(-pt.size / 2, -pt.size / 2, pt.size, pt.size * 0.75);
+      } else {
+        ctx.beginPath();
+        ctx.arc(0, 0, pt.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    for (const ft of this.floatingTexts) {
+      ctx.save();
+      const alpha = Math.min(1, ft.life * 2);
+      ctx.globalAlpha = alpha;
+      ctx.font = `800 ${Math.round(22 * ft.scale)}px "Cinzel", serif`;
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#090d14';
+      ctx.strokeText(ft.text, ft.x, ft.y);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, ft.x, ft.y);
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    if (this.phase === 'FINISHER_SLOWMO') {
+      const vig = ctx.createRadialGradient(w / 2, h / 2, h * 0.28, w / 2, h / 2, w * 0.7);
+      vig.addColorStop(0, 'rgba(0,0,0,0)');
+      vig.addColorStop(1, 'rgba(127, 29, 29, 0.55)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // Screen-space tactile touch pullback tether for mobile landscape aiming
+    if (this.isDragging && this.phase === 'AIM') {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(this.dragStart.x, this.dragStart.y, 24, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(this.dragStart.x, this.dragStart.y);
+      ctx.lineTo(this.dragCurrent.x, this.dragCurrent.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = 'rgba(249, 115, 22, 0.85)';
+      ctx.beginPath();
+      ctx.arc(this.dragCurrent.x, this.dragCurrent.y, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  private drawDistantDragon(ctx: CanvasRenderingContext2D): void {
+    const dx = this.dragonFlyX;
+    const dy = 165 + Math.sin(this.worldTime * 1.4) * 18;
+    const flap = Math.sin(this.worldTime * 5.2) * 22;
+
+    ctx.save();
+    ctx.translate(dx, dy);
+    ctx.fillStyle = 'rgba(15, 18, 28, 0.78)';
+    ctx.beginPath();
+    ctx.moveTo(32, 0);
+    ctx.lineTo(12, -5);
+    ctx.lineTo(-10, -24 - flap);
+    ctx.lineTo(-22, -4);
+    ctx.lineTo(-52, 2);
+    ctx.lineTo(-20, 8);
+    ctx.lineTo(-6, 22 + flap * 0.7);
+    ctx.lineTo(14, 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawArenaTerrain(ctx: CanvasRenderingContext2D): void {
+    ctx.fillStyle = '#181c26';
+    ctx.beginPath();
+    ctx.moveTo(-100, 592);
+    ctx.lineTo(540, 592);
+    ctx.lineTo(575, 650);
+    ctx.lineTo(510, 980);
+    ctx.lineTo(-100, 980);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#fb923c';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-100, 592);
+    ctx.lineTo(540, 592);
+    ctx.stroke();
+
+    ctx.fillStyle = '#181c26';
+    ctx.beginPath();
+    ctx.moveTo(1660, 592);
+    ctx.lineTo(2300, 592);
+    ctx.lineTo(2300, 980);
+    ctx.lineTo(1690, 980);
+    ctx.lineTo(1625, 650);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#fb923c';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(1660, 592);
+    ctx.lineTo(2300, 592);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    for (let x = 540; x <= 1660; x += 20) {
+      const y = this.getGroundYAt(x);
+      if (x === 540) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    for (let x = 540; x <= 1660; x += 25) {
+      const y = this.getGroundYAt(x) - 26;
+      if (x === 540) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    for (let x = 560; x <= 1640; x += 38) {
+      const y = this.getGroundYAt(x);
+      ctx.fillStyle = '#272c3a';
+      ctx.fillRect(x - 14, y - 3, 28, 9);
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x - 14, y - 3, 28, 9);
+    }
+  }
+
+  private drawDestructibleProp(ctx: CanvasRenderingContext2D, prop: DestructibleProp): void {
+    ctx.save();
+    ctx.translate(prop.x, prop.y);
+    if (prop.kind === 'pillar') {
+      ctx.fillStyle = prop.hitFlash > 0.1 ? '#cbd5e1' : '#334155';
+      ctx.fillRect(-prop.width / 2, -prop.height, prop.width, prop.height);
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-prop.width / 2, -prop.height, prop.width, prop.height);
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-6, -prop.height + 24);
+      ctx.lineTo(6, -prop.height + 42);
+      ctx.lineTo(-6, -prop.height + 60);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = prop.hitFlash > 0.1 ? '#fde68a' : '#78350f';
+      ctx.fillRect(-prop.width / 2, -prop.height, prop.width, prop.height);
+      ctx.strokeStyle = '#451a03';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(-prop.width / 2, -prop.height, prop.width, prop.height);
+      ctx.beginPath();
+      ctx.moveTo(-prop.width / 2, -prop.height);
+      ctx.lineTo(prop.width / 2, 0);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawAimPreview(ctx: CanvasRenderingContext2D): void {
+    const shooter = this.turn === 'P1' ? this.p1 : this.p2;
+    const weapon = WEAPONS[shooter.weaponId];
+    const rad = (this.aimAngleDeg * Math.PI) / 180;
+    const speed = MAX_LAUNCH_SPEED * (this.aimPowerPct / 100) * weapon.speedMultiplier;
+
+    let x = shooter.x + shooter.facing * 24;
+    let y = shooter.y - 78;
+    let vx = Math.cos(rad) * speed * shooter.facing;
+    let vy = -Math.sin(rad) * speed;
+
+    const dots = 14;
+    const dt = 0.042;
+    for (let i = 1; i <= dots; i++) {
+      vy += GRAVITY * weapon.gravityScale * dt;
+      x += vx * dt;
+      y += vy * dt;
+
+      const alpha = (1 - i / (dots + 1)) * 0.85;
+      ctx.fillStyle = `rgba(251, 191, 36, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(x, y, 4.2 - i * 0.18, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  private drawProjectile(ctx: CanvasRenderingContext2D, p: ProjectileState): void {
+    const weapon = WEAPONS[p.weaponId];
+
+    if (p.trail.length > 1) {
+      for (let i = 1; i < p.trail.length; i++) {
+        const a = p.trail[i - 1];
+        const b = p.trail[i];
+        ctx.strokeStyle = weapon.trailColor;
+        ctx.globalAlpha = Math.max(0, b.alpha * 0.75);
+        ctx.lineWidth = 2 + (i / p.trail.length) * 5;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    drawWeaponSprite(ctx, p.weaponId, p.x, p.y, p.angle, 1.05, this.worldTime);
+  }
+}

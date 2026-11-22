@@ -1,0 +1,85 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Cinzel', Georgia, serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: manipulation;
+    font-family: var(--font-sans);
+    background-color: #0b0d11;
+    color: #f1f5f9;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@keyframes phone-rotate-hint {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  45%, 75% {
+    transform: rotate(-90deg);
+  }
+}
+
+.animate-rotate-hint {
+  animation: phone-rotate-hint 2.2s ease-in-out infinite;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes battle-pulse {
+  0%, 100% {
+    box-shadow: 0 0 24px rgba(234, 88, 12, 0.45), 0 0 4px rgba(251, 191, 36, 0.5) inset;
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 42px rgba(249, 115, 22, 0.78), 0 0 12px rgba(251, 191, 36, 0.7) inset;
+    transform: scale(1.02);
+  }
+}
+
+.animate-battle-pulse {
+  animation: battle-pulse 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-battle-pulse {
+    animation: none;
+  }
+}
+
+/* Custom sleek dark scrollbar for drawers */
+.dragon-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.dragon-scroll::-webkit-scrollbar-track {
+  background: rgba(15, 18, 25, 0.6);
+}
+.dragon-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+  border-radius: 3px;
+}
+.dragon-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 158, 11, 0.5);
+}

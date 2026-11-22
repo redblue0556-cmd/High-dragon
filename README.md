@@ -1,11 +1,34 @@
-<div align="center">
+# High Dragon (`highdragon.com`)
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+**Project: High Dragon** — Game duel balistik fisika 2.5D dengan 15 karakter, 28 senjata, mode Mabar Online lintas perangkat (HP vs HP / PC), animasi *Killer Aura & Dragon Execution*, serta dukungan PWA + **GitHub Actions Android APK Builder**.
 
-  <h1>Built with AI Studio</h2>
+---
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## 1. Menjalankan Web & Menghubungkan Domain `highdragon.com`
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+1. Build aplikasi produksi:
+   ```bash
+   npm install --legacy-peer-deps
+   npm run build
+   npm start
+   ```
+2. Server Node.js + WebSocket (`/ws`) berjalan di port `3000`.
+3. Hubungkan domain **`highdragon.com`** melalui reverse proxy (Nginx / Caddy / Cloudflare Tunnel / Cloud Run Custom Domain) yang meneruskan traffic HTTPS & WebSocket (`/ws`) ke `localhost:3000`.
+4. Pemain di browser HP maupun PC juga bisa langsung memasang web ini sebagai aplikasi layar penuh melalui tombol **Install App** (PWA).
 
-</div>
+---
+
+## 2. Upload ke GitHub & Otomatis Jadi Android `.apk`
+
+Project ini sudah dilengkapi workflow **GitHub Actions** (`.github/workflows/android-apk.yml`) dan konfigurasi **Capacitor** (`capacitor.config.ts`).
+
+1. Buat repository baru di GitHub (misalnya `highdragon-game`).
+2. Hubungkan dan push folder ini ke GitHub:
+   ```bash
+   git remote add origin https://github.com/USERNAME/highdragon-game.git
+   git branch -M main
+   git push -u origin main
+   ```
+3. Buka tab **Actions** di repository GitHub Anda -> pilih workflow **Build High Dragon Android APK**.
+4. Setelah selesai (~2–4 menit), unduh file **`HighDragon-Android-APK`** (`HighDragon-Android.apk`) di bagian **Artifacts** dan langsung install di HP Android!
+   *(Opsional: push tag `git tag v1.0.0 && git push origin v1.0.0` untuk mempublikasikan APK langsung di halaman **GitHub Releases**).*
