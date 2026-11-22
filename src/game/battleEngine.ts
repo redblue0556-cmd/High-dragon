@@ -4,6 +4,7 @@ import {
   createRagdollFromCharacter,
   drawCharacterRig,
   drawRagdollLimbs,
+  drawRealisticFlyingDragon,
   drawSwoopingDragonFinisher,
   drawWeaponSprite,
   RagdollLimb,
@@ -1339,6 +1340,9 @@ export class BattleEngine {
 
     for (const pt of this.particles) {
       ctx.save();
+      if (pt.kind === 'spark' || pt.kind === 'ember') {
+        ctx.globalCompositeOperation = 'lighter';
+      }
       ctx.globalAlpha = pt.alpha;
       ctx.translate(pt.x, pt.y);
       if (pt.angle) ctx.rotate(pt.angle);
@@ -1404,60 +1408,193 @@ export class BattleEngine {
   private drawDistantDragon(ctx: CanvasRenderingContext2D): void {
     const dx = this.dragonFlyX;
     const dy = 165 + Math.sin(this.worldTime * 1.4) * 18;
-    const flap = Math.sin(this.worldTime * 5.2) * 22;
+    drawRealisticFlyingDragon(ctx, dx, dy, 0.58, 1, this.worldTime, 5.4);
 
-    ctx.save();
-    ctx.translate(dx, dy);
-    ctx.fillStyle = 'rgba(15, 18, 28, 0.78)';
-    ctx.beginPath();
-    ctx.moveTo(32, 0);
-    ctx.lineTo(12, -5);
-    ctx.lineTo(-10, -24 - flap);
-    ctx.lineTo(-22, -4);
-    ctx.lineTo(-52, 2);
-    ctx.lineTo(-20, 8);
-    ctx.lineTo(-6, 22 + flap * 0.7);
-    ctx.lineTo(14, 5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
+    // Secondary smaller distant wyvern patrolling higher in the caldera sky
+    const dx2 = ((dx * 0.65 + 1400) % 2600) - 200;
+    const dy2 = 96 + Math.cos(this.worldTime * 1.1) * 12;
+    drawRealisticFlyingDragon(ctx, dx2, dy2, 0.34, 1, this.worldTime + 1.8, 6.2);
   }
 
   private drawArenaTerrain(ctx: CanvasRenderingContext2D): void {
-    ctx.fillStyle = '#181c26';
+    const t = this.worldTime;
+
+    // Bubbling molten magma river below the chasm
+    const lavaGrad = ctx.createLinearGradient(0, 815, 0, 960);
+    lavaGrad.addColorStop(0, 'rgba(185, 28, 28, 0.85)');
+    lavaGrad.addColorStop(0.35, '#ea580c');
+    lavaGrad.addColorStop(0.75, '#facc15');
+    lavaGrad.addColorStop(1, '#fef08a');
+    ctx.fillStyle = lavaGrad;
     ctx.beginPath();
-    ctx.moveTo(-100, 592);
-    ctx.lineTo(540, 592);
-    ctx.lineTo(575, 650);
-    ctx.lineTo(510, 980);
-    ctx.lineTo(-100, 980);
+    ctx.moveTo(460, 845);
+    for (let lx = 460; lx <= 1740; lx += 35) {
+      const wave = Math.sin(lx * 0.018 + t * 2.2) * 7 + Math.cos(lx * 0.04 - t * 1.5) * 4;
+      ctx.lineTo(lx, 845 + wave);
+    }
+    ctx.lineTo(1740, 980);
+    ctx.lineTo(460, 980);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = '#fb923c';
-    ctx.lineWidth = 2;
+
+    // Helper for basalt volcanic cliff blocks with magma fissures
+    const drawBasaltCliff = (isLeft: boolean) => {
+      const cliffGrad = ctx.createLinearGradient(0, 580, 0, 960);
+      cliffGrad.addColorStop(0, '#232836');
+      cliffGrad.addColorStop(0.35, '#141720');
+      cliffGrad.addColorStop(1, '#090b10');
+      ctx.fillStyle = cliffGrad;
+
+      ctx.beginPath();
+      if (isLeft) {
+        ctx.moveTo(-100, 592);
+        ctx.lineTo(540, 592);
+        ctx.lineTo(575, 650);
+        ctx.lineTo(545, 735);
+        ctx.lineTo(568, 825);
+        ctx.lineTo(510, 980);
+        ctx.lineTo(-100, 980);
+      } else {
+        ctx.moveTo(1660, 592);
+        ctx.lineTo(2300, 592);
+        ctx.lineTo(2300, 980);
+        ctx.lineTo(1690, 980);
+        ctx.lineTo(1632, 825);
+        ctx.lineTo(1655, 735);
+        ctx.lineTo(1625, 650);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // Pulsing glowing magma veins inside cliff face
+      const pulse = 0.55 + Math.sin(t * 2.4 + (isLeft ? 0 : 1.7)) * 0.25;
+      ctx.save();
+      ctx.strokeStyle = `rgba(249, 115, 22, ${pulse})`;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      if (isLeft) {
+        ctx.moveTo(220, 620);
+        ctx.lineTo(275, 680);
+        ctx.lineTo(255, 745);
+        ctx.lineTo(310, 820);
+        ctx.moveTo(410, 610);
+        ctx.lineTo(445, 695);
+        ctx.lineTo(495, 760);
+      } else {
+        ctx.moveTo(1980, 620);
+        ctx.lineTo(1925, 685);
+        ctx.lineTo(1950, 755);
+        ctx.lineTo(1890, 830);
+        ctx.moveTo(1790, 615);
+        ctx.lineTo(1755, 700);
+        ctx.lineTo(1705, 770);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      // Lit rim edge along platform top
+      ctx.strokeStyle = '#fb923c';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      if (isLeft) {
+        ctx.moveTo(-100, 592);
+        ctx.lineTo(540, 592);
+      } else {
+        ctx.moveTo(1660, 592);
+        ctx.lineTo(2300, 592);
+      }
+      ctx.stroke();
+    };
+
+    drawBasaltCliff(true);
+    drawBasaltCliff(false);
+
+    // Flaming Iron Braziers at both bridgeheads
+    const drawBrazier = (bx: number, by: number) => {
+      ctx.save();
+      ctx.translate(bx, by);
+      // Iron pedestal & bowl
+      ctx.fillStyle = '#1e293b';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-12, 0);
+      ctx.lineTo(-8, -20);
+      ctx.lineTo(8, -20);
+      ctx.lineTo(12, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      ctx.moveTo(-17, -34);
+      ctx.lineTo(17, -34);
+      ctx.lineTo(11, -20);
+      ctx.lineTo(-11, -20);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Flickering flame + additive glow
+      ctx.globalCompositeOperation = 'lighter';
+      const flicker = Math.sin(t * 16 + bx) * 4;
+      const fg = ctx.createRadialGradient(0, -44, 2, 0, -44, 28);
+      fg.addColorStop(0, '#fef08a');
+      fg.addColorStop(0.45, 'rgba(249, 115, 22, 0.85)');
+      fg.addColorStop(1, 'rgba(220, 38, 38, 0)');
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(0, -44, 28, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.moveTo(-8, -34);
+      ctx.quadraticCurveTo(-5, -52, flicker * 0.5, -62 - Math.abs(flicker));
+      ctx.quadraticCurveTo(6, -52, 8, -34);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    };
+
+    drawBrazier(524, 592);
+    drawBrazier(1676, 592);
+
+    // Bridge anchor posts
+    for (const px of [544, 1656]) {
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(px - 6, 554, 12, 40);
+      ctx.strokeStyle = '#fb923c';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(px - 6, 554, 12, 40);
+    }
+
+    // Upper suspension chain cable with individual iron links
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(-100, 592);
-    ctx.lineTo(540, 592);
+    for (let x = 544; x <= 1656; x += 18) {
+      const y = this.getGroundYAt(x) - 34;
+      if (x === 544) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
     ctx.stroke();
 
-    ctx.fillStyle = '#181c26';
-    ctx.beginPath();
-    ctx.moveTo(1660, 592);
-    ctx.lineTo(2300, 592);
-    ctx.lineTo(2300, 980);
-    ctx.lineTo(1690, 980);
-    ctx.lineTo(1625, 650);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = '#fb923c';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(1660, 592);
-    ctx.lineTo(2300, 592);
-    ctx.stroke();
-
+    // Vertical drop chains every 76px
     ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 2;
+    for (let x = 580; x <= 1620; x += 76) {
+      const gy = this.getGroundYAt(x);
+      ctx.beginPath();
+      ctx.moveTo(x, gy - 34);
+      ctx.lineTo(x, gy);
+      ctx.stroke();
+    }
+
+    // Main lower iron suspension chain spine
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 5.5;
     ctx.beginPath();
     for (let x = 540; x <= 1660; x += 20) {
       const y = this.getGroundYAt(x);
@@ -1466,54 +1603,88 @@ export class BattleEngine {
     }
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
-    ctx.lineWidth = 2.5;
-    ctx.setLineDash([7, 5]);
-    ctx.beginPath();
-    for (let x = 540; x <= 1660; x += 25) {
-      const y = this.getGroundYAt(x) - 26;
-      if (x === 540) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    for (let x = 560; x <= 1640; x += 38) {
+    // 3D-beveled bridge deck planks with warm lava bounce highlight underneath
+    for (let x = 560; x <= 1640; x += 36) {
       const y = this.getGroundYAt(x);
-      ctx.fillStyle = '#272c3a';
-      ctx.fillRect(x - 14, y - 3, 28, 9);
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(x - 14, y - 3, 28, 9);
+      const plankGrad = ctx.createLinearGradient(x, y - 4, x, y + 7);
+      plankGrad.addColorStop(0, '#475569');
+      plankGrad.addColorStop(0.55, '#1e293b');
+      plankGrad.addColorStop(1, '#7c2d12');
+      ctx.fillStyle = plankGrad;
+      ctx.fillRect(x - 14, y - 3.5, 28, 10);
+      ctx.strokeStyle = '#090d14';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(x - 14, y - 3.5, 28, 10);
     }
   }
 
   private drawDestructibleProp(ctx: CanvasRenderingContext2D, prop: DestructibleProp): void {
+    const hpRatio = prop.hp / prop.maxHp;
     ctx.save();
     ctx.translate(prop.x, prop.y);
     if (prop.kind === 'pillar') {
-      ctx.fillStyle = prop.hitFlash > 0.1 ? '#cbd5e1' : '#334155';
+      // Beveled stone monolith gradient
+      const sg = ctx.createLinearGradient(-prop.width / 2, 0, prop.width / 2, 0);
+      sg.addColorStop(0, prop.hitFlash > 0.1 ? '#e2e8f0' : '#475569');
+      sg.addColorStop(0.55, prop.hitFlash > 0.1 ? '#cbd5e1' : '#334155');
+      sg.addColorStop(1, '#1e293b');
+      ctx.fillStyle = sg;
       ctx.fillRect(-prop.width / 2, -prop.height, prop.width, prop.height);
-      ctx.strokeStyle = '#0f172a';
+      // Capstone & plinth
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(-prop.width / 2 - 4, -prop.height, prop.width + 8, 12);
+      ctx.fillRect(-prop.width / 2 - 4, -10, prop.width + 8, 10);
+      ctx.strokeStyle = '#090d14';
       ctx.lineWidth = 2;
       ctx.strokeRect(-prop.width / 2, -prop.height, prop.width, prop.height);
+
+      // Glowing carved dragon rune
       ctx.strokeStyle = '#f97316';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.moveTo(-6, -prop.height + 24);
-      ctx.lineTo(6, -prop.height + 42);
-      ctx.lineTo(-6, -prop.height + 60);
+      ctx.moveTo(-6, -prop.height + 26);
+      ctx.lineTo(6, -prop.height + 44);
+      ctx.lineTo(-6, -prop.height + 62);
+      ctx.lineTo(4, -prop.height + 76);
       ctx.stroke();
+
+      // Progressive fracture cracks when damaged
+      if (hpRatio < 0.7) {
+        ctx.strokeStyle = '#090d14';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-prop.width / 2, -prop.height * 0.5);
+        ctx.lineTo(-4, -prop.height * 0.38);
+        ctx.lineTo(8, -prop.height * 0.45);
+        ctx.stroke();
+      }
     } else {
-      ctx.fillStyle = prop.hitFlash > 0.1 ? '#fde68a' : '#78350f';
+      // Iron-strapped timber crate
+      const cg = ctx.createLinearGradient(-prop.width / 2, -prop.height, prop.width / 2, 0);
+      cg.addColorStop(0, prop.hitFlash > 0.1 ? '#fde68a' : '#92400e');
+      cg.addColorStop(1, '#451a03');
+      ctx.fillStyle = cg;
       ctx.fillRect(-prop.width / 2, -prop.height, prop.width, prop.height);
-      ctx.strokeStyle = '#451a03';
-      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 3;
       ctx.strokeRect(-prop.width / 2, -prop.height, prop.width, prop.height);
       ctx.beginPath();
       ctx.moveTo(-prop.width / 2, -prop.height);
       ctx.lineTo(prop.width / 2, 0);
+      ctx.moveTo(prop.width / 2, -prop.height);
+      ctx.lineTo(-prop.width / 2, 0);
+      ctx.strokeStyle = '#292524';
+      ctx.lineWidth = 2.5;
       ctx.stroke();
+
+      if (hpRatio < 0.65) {
+        ctx.strokeStyle = '#fef3c7';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-10, -prop.height + 6);
+        ctx.lineTo(2, -prop.height * 0.4);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -1548,19 +1719,35 @@ export class BattleEngine {
     const weapon = WEAPONS[p.weaponId];
 
     if (p.trail.length > 1) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
       for (let i = 1; i < p.trail.length; i++) {
         const a = p.trail[i - 1];
         const b = p.trail[i];
         ctx.strokeStyle = weapon.trailColor;
-        ctx.globalAlpha = Math.max(0, b.alpha * 0.75);
-        ctx.lineWidth = 2 + (i / p.trail.length) * 5;
+        ctx.globalAlpha = Math.max(0, b.alpha * 0.8);
+        ctx.lineWidth = 2 + (i / p.trail.length) * 6;
+        ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
         ctx.stroke();
       }
-      ctx.globalAlpha = 1;
+      ctx.restore();
     }
+
+    // Dynamic radial bloom around projectile in flight
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const pg = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, 26);
+    pg.addColorStop(0, weapon.coreColor);
+    pg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = 0.42;
+    ctx.fillStyle = pg;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
 
     drawWeaponSprite(ctx, p.weaponId, p.x, p.y, p.angle, 1.05, this.worldTime);
   }

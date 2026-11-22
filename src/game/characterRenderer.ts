@@ -46,7 +46,7 @@ export function drawWeaponSprite(
 
   switch (weaponId) {
     case 'tactical_knife': {
-      ctx.fillStyle = '#334155';
+      ctx.fillStyle = '#1e293b';
       ctx.fillRect(-16, -3, 12, 6);
       ctx.fillStyle = '#94a3b8';
       ctx.fillRect(-5, -6, 3, 12);
@@ -58,9 +58,9 @@ export function drawWeaponSprite(
       ctx.lineTo(-2, 4);
       ctx.closePath();
       const grad = ctx.createLinearGradient(-2, -4, 24, 4);
-      grad.addColorStop(0, '#cbd5e1');
+      grad.addColorStop(0, '#94a3b8');
       grad.addColorStop(0.5, '#f8fafc');
-      grad.addColorStop(1, '#94a3b8');
+      grad.addColorStop(1, '#64748b');
       ctx.fillStyle = grad;
       ctx.fill();
       ctx.strokeStyle = '#0f172a';
@@ -81,7 +81,10 @@ export function drawWeaponSprite(
       ctx.lineTo(22, 0);
       ctx.lineTo(-2, 5.5);
       ctx.closePath();
-      ctx.fillStyle = '#10b981';
+      const vg = ctx.createLinearGradient(-2, 0, 22, 0);
+      vg.addColorStop(0, '#059669');
+      vg.addColorStop(1, '#6ee7b7');
+      ctx.fillStyle = vg;
       ctx.fill();
       ctx.strokeStyle = '#a7f3d0';
       ctx.lineWidth = 1.2;
@@ -96,7 +99,10 @@ export function drawWeaponSprite(
       ctx.quadraticCurveTo(18, -14, 18, -2);
       ctx.quadraticCurveTo(10, 2, 1, -2);
       ctx.closePath();
-      ctx.fillStyle = '#1e1b4b';
+      const ag = ctx.createLinearGradient(1, -16, 18, 0);
+      ag.addColorStop(0, '#1e1b4b');
+      ag.addColorStop(1, '#312e81');
+      ctx.fillStyle = ag;
       ctx.fill();
       ctx.strokeStyle = '#f43f5e';
       ctx.lineWidth = 2;
@@ -106,7 +112,7 @@ export function drawWeaponSprite(
     case 'plasma_grenade': {
       ctx.beginPath();
       ctx.arc(0, 0, 10, 0, Math.PI * 2);
-      ctx.fillStyle = '#1e293b';
+      ctx.fillStyle = '#0f172a';
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.strokeStyle = '#38bdf8';
@@ -118,7 +124,11 @@ export function drawWeaponSprite(
       break;
     }
     case 'mini_rocket': {
-      ctx.fillStyle = '#475569';
+      const rg = ctx.createLinearGradient(0, -5, 0, 5);
+      rg.addColorStop(0, '#94a3b8');
+      rg.addColorStop(0.5, '#475569');
+      rg.addColorStop(1, '#1e293b');
+      ctx.fillStyle = rg;
       ctx.fillRect(-16, -5, 24, 10);
       ctx.beginPath();
       ctx.moveTo(8, -5);
@@ -184,7 +194,6 @@ export function drawWeaponSprite(
       ctx.stroke();
       break;
     }
-    // === +20 NEW WEAPON DESIGNS ===
     case 'shuriken_star': {
       ctx.fillStyle = '#e2e8f0';
       ctx.strokeStyle = '#f43f5e';
@@ -273,7 +282,6 @@ export function drawWeaponSprite(
     case 'twin_fangs': {
       ctx.fillStyle = '#14532d';
       ctx.fillRect(-16, -2.5, 10, 5);
-      // Prongs
       ctx.strokeStyle = '#4ade80';
       ctx.lineWidth = 2.2;
       ctx.beginPath();
@@ -538,41 +546,64 @@ export function drawCharacterRig(
 
   const hoverOffset = vis.hover ? -7 + Math.sin(time * 3.1) * 3.5 : 0;
 
-  // Ground shadow
+  // Ground contact shadow + subtle warm volcanic bounce shadow
   ctx.save();
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+  const shGrad = ctx.createRadialGradient(0, 2, 4, 0, 2, 28 * vis.bulk);
+  shGrad.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
+  shGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = shGrad;
   ctx.beginPath();
-  ctx.ellipse(0, 2, 24 * vis.bulk, 7, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 2, 28 * vis.bulk, 8, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
-  // Killer Aura (when victor executes finisher!)
+  // Upgraded Killer Aura (when victor executes finisher!)
   if (pose.killerAura && pose.killerAura > 0.05) {
     ctx.save();
     const auraAlpha = Math.min(1, pose.killerAura);
     const pulse = 1 + Math.sin(time * 12) * 0.14;
-    // Ground rune ring
+
+    // Ground arcane sigil + double ring
     ctx.strokeStyle = vis.accent;
-    ctx.globalAlpha = auraAlpha * 0.85;
+    ctx.globalAlpha = auraAlpha * 0.9;
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.ellipse(0, 0, 42 * pulse, 12 * pulse, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, 48 * pulse, 13 * pulse, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Rising executioner energy pillar
-    const pillar = ctx.createLinearGradient(0, 10, 0, -155);
+    ctx.strokeStyle = '#fef08a';
+    ctx.globalAlpha = auraAlpha * 0.65;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 34 * pulse, 9 * pulse, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Additive vortex energy pillar
+    ctx.globalCompositeOperation = 'lighter';
+    const pillar = ctx.createLinearGradient(0, 10, 0, -180);
     pillar.addColorStop(0, vis.accent);
-    pillar.addColorStop(0.6, `${vis.accent}66`);
+    pillar.addColorStop(0.45, `${vis.accent}99`);
     pillar.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = pillar;
-    ctx.globalAlpha = auraAlpha * 0.45;
+    ctx.globalAlpha = auraAlpha * 0.55;
     ctx.beginPath();
-    ctx.moveTo(-34 * pulse, 5);
-    ctx.lineTo(-18, -155);
-    ctx.lineTo(18, -155);
-    ctx.lineTo(34 * pulse, 5);
+    ctx.moveTo(-38 * pulse, 5);
+    ctx.lineTo(-14, -180);
+    ctx.lineTo(14, -180);
+    ctx.lineTo(38 * pulse, 5);
     ctx.closePath();
     ctx.fill();
+
+    // Ascending aura sparks
+    for (let i = 0; i < 8; i++) {
+      const sy = -((time * 110 + i * 24) % 140);
+      const sx = Math.sin(time * 5 + i * 1.4) * 26;
+      ctx.fillStyle = i % 2 === 0 ? '#fef08a' : vis.accent;
+      ctx.globalAlpha = auraAlpha * (1 + sy / 150) * 0.85;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
@@ -592,77 +623,112 @@ export function drawCharacterRig(
     ctx.restore();
   }
 
-  // Cloaks / Wings / Ribbons behind body
+  // Cloaks / Wings / Ribbons behind body with depth folds
   if (vis.cloakStyle !== 'none') {
     const sway = Math.sin(time * 4.5) * 6 - aimPull * 12;
     ctx.save();
     if (vis.cloakStyle === 'wings' || vis.cloakStyle === 'void_wings') {
-      const wingColor = vis.cloakStyle === 'wings' ? '#f8fafc' : '#3b0764';
-      const edgeColor = vis.cloakStyle === 'wings' ? '#fbbf24' : '#e879f9';
+      const isVoid = vis.cloakStyle === 'void_wings';
       const flap = Math.sin(time * 4) * 6;
-      ctx.fillStyle = wingColor;
-      ctx.strokeStyle = edgeColor;
+      const wg = ctx.createLinearGradient(-6, -90, -56, -40);
+      wg.addColorStop(0, isVoid ? '#581c87' : '#ffffff');
+      wg.addColorStop(1, isVoid ? '#1e0536' : '#94a3b8');
+      ctx.fillStyle = wg;
+      ctx.strokeStyle = isVoid ? '#e879f9' : '#fbbf24';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(-6, -78 + breathe);
-      ctx.quadraticCurveTo(-48, -104 + flap, -52, -46 + flap);
-      ctx.quadraticCurveTo(-26, -42, -8, -58);
+      ctx.quadraticCurveTo(-48, -108 + flap, -55, -46 + flap);
+      ctx.quadraticCurveTo(-38, -50, -30, -38 + flap * 0.5);
+      ctx.quadraticCurveTo(-20, -45, -8, -58);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
     } else if (vis.cloakStyle === 'astral') {
       ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(-4, -68 + breathe, 32, -Math.PI * 0.85, Math.PI * 0.65);
+      ctx.arc(-4, -68 + breathe, 33, -Math.PI * 0.85, Math.PI * 0.65);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(254, 240, 138, 0.45)';
+      ctx.lineWidth = 6;
       ctx.stroke();
     } else {
+      const baseCol =
+        vis.cloakStyle === 'ice'
+          ? '#0e7490'
+          : vis.cloakStyle === 'shadow'
+            ? '#18181b'
+            : vis.cloakStyle === 'ribbons'
+              ? '#e11d48'
+              : '#7f1d1d';
+      const darkCol =
+        vis.cloakStyle === 'ice'
+          ? '#041c24'
+          : vis.cloakStyle === 'shadow'
+            ? '#050507'
+            : vis.cloakStyle === 'ribbons'
+              ? '#881337'
+              : '#3b0707';
+      const cg = ctx.createLinearGradient(-6, -84, -36 + sway, -6);
+      cg.addColorStop(0, baseCol);
+      cg.addColorStop(1, darkCol);
       ctx.beginPath();
       ctx.moveTo(-6, -84 + breathe);
-      ctx.quadraticCurveTo(-28 + sway * 0.4, -42, -34 + sway, -6);
+      ctx.quadraticCurveTo(-30 + sway * 0.4, -42, -36 + sway, -6);
       ctx.lineTo(-10 + sway * 0.3, -10);
       ctx.closePath();
-      ctx.fillStyle =
-        vis.cloakStyle === 'ice'
-          ? '#083344'
-          : vis.cloakStyle === 'shadow'
-            ? '#09090b'
-            : vis.cloakStyle === 'ribbons'
-              ? '#be123c'
-              : '#450a0a';
+      ctx.fillStyle = cg;
       ctx.fill();
       ctx.strokeStyle = vis.trim;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.6;
       ctx.stroke();
     }
     ctx.restore();
   }
 
-  // Legs
-  const drawLeg = (hipX: number, kneeX: number, footX: number, footY: number, shade: string) => {
+  // Articulated 2.5D Legs with Knee Guards & Armored Boots
+  const drawLeg = (hipX: number, kneeX: number, footX: number, footY: number, shade: string, isFront: boolean) => {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = shade;
-    ctx.lineWidth = 11 * bulk;
+    ctx.lineWidth = 11.5 * bulk;
     ctx.beginPath();
     ctx.moveTo(hipX, -42 + breathe * 0.5);
     ctx.lineTo(kneeX, -21);
     ctx.stroke();
-    ctx.lineWidth = 9.5 * bulk;
+
+    ctx.lineWidth = 9.8 * bulk;
     ctx.beginPath();
     ctx.moveTo(kneeX, -21);
     ctx.lineTo(footX, footY);
     ctx.stroke();
-    ctx.fillStyle = '#0f172a';
+
+    // Metallic knee guard
+    if (isFront) {
+      ctx.fillStyle = vis.trim;
+      ctx.beginPath();
+      ctx.arc(kneeX + 1, -21, 5.2 * bulk, -Math.PI * 0.6, Math.PI * 0.6);
+      ctx.fill();
+    }
+
+    // Boot with sole highlight
+    const bg = ctx.createLinearGradient(footX - 6, footY - 5, footX + 12, footY + 3);
+    bg.addColorStop(0, '#334155');
+    bg.addColorStop(1, '#090d16');
+    ctx.fillStyle = bg;
     ctx.beginPath();
-    ctx.roundRect(footX - 6, footY - 4, 17, 7, 3);
+    ctx.roundRect(footX - 6, footY - 4.5, 18, 7.5, 3);
     ctx.fill();
+    ctx.strokeStyle = vis.trim;
+    ctx.lineWidth = 1;
+    ctx.stroke();
   };
 
-  drawLeg(-5, -13, -18, 0, '#0f172a');
-  drawLeg(6, 15, 16, 0, vis.secondary);
+  drawLeg(-5, -13, -18, 0, '#0f172a', false);
+  drawLeg(6, 15, 16, 0, vis.secondary, true);
 
-  // Torso & Head
+  // Volumetric Torso & Head
   ctx.save();
   ctx.translate(0, -44 + breathe * 0.6);
   ctx.rotate(leanBack);
@@ -681,26 +747,62 @@ export function drawCharacterRig(
   ctx.stroke();
   ctx.restore();
 
-  // Torso body
+  // Torso body with 2.5D cylindrical light-to-shadow gradient
+  const torsoGrad = ctx.createLinearGradient(-15 * bulk, -42, 15 * bulk, 2);
+  torsoGrad.addColorStop(0, vis.secondary);
+  torsoGrad.addColorStop(0.55, vis.primary);
+  torsoGrad.addColorStop(1, '#0b0e16');
   ctx.beginPath();
-  ctx.moveTo(-12 * bulk, 2);
-  ctx.lineTo(-15 * bulk, -42);
-  ctx.lineTo(15 * bulk, -42);
-  ctx.lineTo(12 * bulk, 2);
+  ctx.moveTo(-12.5 * bulk, 2);
+  ctx.lineTo(-16 * bulk, -42);
+  ctx.lineTo(16 * bulk, -42);
+  ctx.lineTo(12.5 * bulk, 2);
   ctx.closePath();
-  ctx.fillStyle = vis.primary;
+  ctx.fillStyle = torsoGrad;
   ctx.fill();
   ctx.strokeStyle = '#090d14';
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Chest trim / Core emblem
+  // Chestplate / Tactical Harness + Belt + Glowing Core Emblem
   ctx.fillStyle = vis.secondary;
-  ctx.fillRect(-10 * bulk, -37, 20 * bulk, 22);
+  ctx.beginPath();
+  ctx.roundRect(-10 * bulk, -38, 21 * bulk, 22, 4);
+  ctx.fill();
+  ctx.strokeStyle = vis.trim;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Waist belt & buckle
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(-13 * bulk, -7, 26 * bulk, 5.5);
+  ctx.fillStyle = vis.trim;
+  ctx.fillRect(-2 * bulk, -7.5, 7 * bulk, 6.5);
+
+  // Glowing chest emblem
   ctx.fillStyle = vis.accent;
   ctx.beginPath();
-  ctx.arc(3, -27, 3.6, 0, Math.PI * 2);
+  ctx.arc(3.5, -27, 4, 0, Math.PI * 2);
   ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.globalAlpha = 0.65;
+  ctx.beginPath();
+  ctx.arc(2.5, -28, 1.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Shoulder Pauldron armor
+  const paulGrad = ctx.createRadialGradient(-4, -39, 1, -2, -37, 11 * bulk);
+  paulGrad.addColorStop(0, vis.trim);
+  paulGrad.addColorStop(0.6, vis.primary);
+  paulGrad.addColorStop(1, '#090d14');
+  ctx.fillStyle = paulGrad;
+  ctx.beginPath();
+  ctx.ellipse(-2, -37, 10.5 * bulk, 7.5 * bulk, -0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#090d14';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
 
   // Head + Unique Headgear across all 15 characters
   ctx.save();
@@ -709,7 +811,7 @@ export function drawCharacterRig(
   drawHeadgear(ctx, vis.headgear, vis.skin, vis.primary, vis.accent, vis.trim);
   ctx.restore();
 
-  // Throwing Arm & Weapon
+  // Throwing Arm with Bracer & Weapon
   ctx.save();
   ctx.translate(-3, -34);
 
@@ -732,10 +834,22 @@ export function drawCharacterRig(
   ctx.lineTo(26, -4);
   ctx.stroke();
 
+  // Forearm bracer highlight
+  ctx.strokeStyle = vis.trim;
+  ctx.lineWidth = 4.2 * bulk;
+  ctx.beginPath();
+  ctx.moveTo(15, 5);
+  ctx.lineTo(24, -2);
+  ctx.stroke();
+
+  // Combat glove
   ctx.fillStyle = '#0f172a';
   ctx.beginPath();
-  ctx.arc(27, -4, 5.5, 0, Math.PI * 2);
+  ctx.arc(27, -4, 5.8, 0, Math.PI * 2);
   ctx.fill();
+  ctx.strokeStyle = vis.trim;
+  ctx.lineWidth = 1;
+  ctx.stroke();
 
   if (throwSwing <= 0.05) {
     const spinExtra =
@@ -748,12 +862,13 @@ export function drawCharacterRig(
   // Burning Dragonfire engulfing dying target
   if (pose.burning) {
     ctx.save();
-    for (let i = 0; i < 6; i++) {
-      const fx = Math.sin(time * 18 + i * 1.3) * 16;
-      const fy = -20 - ((time * 90 + i * 18) % 85);
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(249, 115, 22, 0.85)' : 'rgba(254, 240, 138, 0.85)';
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 8; i++) {
+      const fx = Math.sin(time * 18 + i * 1.3) * 18;
+      const fy = -18 - ((time * 95 + i * 16) % 92);
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(249, 115, 22, 0.82)' : 'rgba(254, 240, 138, 0.8)';
       ctx.beginPath();
-      ctx.arc(fx, fy, 10 + Math.sin(time * 12 + i) * 4, 0, Math.PI * 2);
+      ctx.arc(fx, fy, 11 + Math.sin(time * 12 + i) * 4, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -778,8 +893,11 @@ export function drawHeadgear(
   accent: string,
   trim: string
 ): void {
-  // Base head
-  ctx.fillStyle = skin;
+  // 3D-shaded head sphere
+  const headGrad = ctx.createRadialGradient(-3, -4, 2, 0, 0, 13);
+  headGrad.addColorStop(0, skin);
+  headGrad.addColorStop(1, '#1e1b18');
+  ctx.fillStyle = headGrad;
   ctx.beginPath();
   ctx.arc(0, 0, 12.2, 0, Math.PI * 2);
   ctx.fill();
@@ -792,19 +910,26 @@ export function drawHeadgear(
       ctx.arc(2, 3, 10.5, 0, Math.PI);
       ctx.fill();
       ctx.fillStyle = accent;
-      ctx.fillRect(4, -4, 5, 2.5);
+      ctx.fillRect(4, -4, 5.2, 2.5);
       ctx.fillStyle = primary;
       ctx.beginPath();
-      ctx.arc(-1, -1, 14, Math.PI * 0.78, Math.PI * 2.08);
+      ctx.arc(-1, -1, 14.2, Math.PI * 0.78, Math.PI * 2.08);
       ctx.lineTo(13, -5);
       ctx.lineTo(-13, 4);
       ctx.closePath();
       ctx.fill();
+      ctx.strokeStyle = trim;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
       break;
     }
     case 'exosuit_visor':
     case 'golem_crest': {
-      ctx.fillStyle = primary;
+      const hg = ctx.createLinearGradient(-13, -14, 14, 13);
+      hg.addColorStop(0, trim);
+      hg.addColorStop(0.45, primary);
+      hg.addColorStop(1, '#090d14');
+      ctx.fillStyle = hg;
       ctx.beginPath();
       ctx.roundRect(-13, -14, 27, 27, 8);
       ctx.fill();
@@ -825,12 +950,12 @@ export function drawHeadgear(
       ctx.fillStyle = headgear === 'abyssal_horns' ? '#e879f9' : '#fef08a';
       ctx.beginPath();
       ctx.moveTo(-6, -12);
-      ctx.lineTo(-15, -27);
+      ctx.lineTo(-16, -28);
       ctx.lineTo(-1, -14);
       ctx.fill();
       ctx.beginPath();
       ctx.moveTo(4, -12);
-      ctx.lineTo(13, -26);
+      ctx.lineTo(14, -27);
       ctx.lineTo(9, -11);
       ctx.fill();
       ctx.fillStyle = accent;
@@ -972,8 +1097,393 @@ function getVisualType() {
 }
 
 /**
+ * Shared Anatomical Winged High Dragon renderer with articulated wing bones,
+ * serrated tail spines, armored obsidian/crimson scales, horned skull, and glowing jaws.
+ */
+function drawDragonAnatomy(
+  ctx: CanvasRenderingContext2D,
+  options: {
+    time: number;
+    flapSpeed: number;
+    jawOpen: number; // 0..1
+    headAimAngle: number;
+    isSilhouette?: boolean;
+  }
+): { mouthX: number; mouthY: number } {
+  const { time, flapSpeed, jawOpen, headAimAngle, isSilhouette = false } = options;
+  const wingPhase = time * flapSpeed;
+  const shoulderFlap = Math.sin(wingPhase) * 26;
+  const tipFlap = Math.sin(wingPhase - 0.65) * 46;
+  const tailWave = Math.sin(time * 4.5) * 14;
+
+  // === 1. FAR WING (behind torso) ===
+  ctx.save();
+  const farMembrane = isSilhouette ? 'rgba(20, 14, 22, 0.72)' : '#3b0712';
+  const farGrad = ctx.createLinearGradient(-10, -20, -170, -110 + tipFlap);
+  if (!isSilhouette) {
+    farGrad.addColorStop(0, '#580a16');
+    farGrad.addColorStop(0.7, '#2a050b');
+    farGrad.addColorStop(1, '#120307');
+  }
+  ctx.fillStyle = isSilhouette ? farMembrane : farGrad;
+  ctx.beginPath();
+  ctx.moveTo(-18, -14);
+  ctx.quadraticCurveTo(-78, -98 + shoulderFlap, -162, -74 + tipFlap);
+  ctx.quadraticCurveTo(-132, -32 + tipFlap * 0.5, -114, -12 + shoulderFlap * 0.4);
+  ctx.quadraticCurveTo(-82, -20, -64, 4);
+  ctx.quadraticCurveTo(-40, -2, -24, 8);
+  ctx.closePath();
+  ctx.fill();
+  if (!isSilhouette) {
+    ctx.strokeStyle = 'rgba(249, 115, 22, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // === 2. SERPENTINE TAIL WITH DORSAL SPINES & SPADE TIP ===
+  ctx.save();
+  const tailGrad = ctx.createLinearGradient(-50, 0, -195, 20 + tailWave);
+  if (!isSilhouette) {
+    tailGrad.addColorStop(0, '#27272a');
+    tailGrad.addColorStop(0.6, '#18181b');
+    tailGrad.addColorStop(1, '#7f1d1d');
+  }
+  ctx.strokeStyle = isSilhouette ? 'rgba(18, 16, 24, 0.8)' : tailGrad;
+  ctx.lineWidth = 18;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-48, 8);
+  ctx.bezierCurveTo(-98, 22 + tailWave * 0.4, -140, -12 + tailWave * 0.8, -188, 10 + tailWave);
+  ctx.stroke();
+
+  if (!isSilhouette) {
+    // Tapered tail inner highlight + barb tip
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-54, 14);
+    ctx.bezierCurveTo(-100, 27 + tailWave * 0.4, -140, -6 + tailWave * 0.8, -184, 13 + tailWave);
+    ctx.stroke();
+
+    // Spade tail blade
+    ctx.fillStyle = '#991b1b';
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-182, 8 + tailWave);
+    ctx.lineTo(-212, -4 + tailWave);
+    ctx.lineTo(-198, 14 + tailWave);
+    ctx.lineTo(-210, 26 + tailWave);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // === 3. MUSCULAR CHEST, ARMORED SCUTES & DORSAL SPIKES ===
+  ctx.save();
+  // Dorsal spines along back
+  ctx.fillStyle = isSilhouette ? 'rgba(24, 18, 28, 0.82)' : '#fbbf24';
+  for (let i = 0; i < 6; i++) {
+    const sx = -44 + i * 15;
+    const sy = -18 - Math.sin((i / 5) * Math.PI) * 10;
+    ctx.beginPath();
+    ctx.moveTo(sx - 5, sy + 6);
+    ctx.lineTo(sx - 9, sy - 12 - (i % 2) * 4);
+    ctx.lineTo(sx + 5, sy + 3);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Main body hull
+  const bodyGrad = ctx.createLinearGradient(0, -32, 0, 32);
+  if (!isSilhouette) {
+    bodyGrad.addColorStop(0, '#3f3f46');
+    bodyGrad.addColorStop(0.5, '#18181b');
+    bodyGrad.addColorStop(1, '#7c2d12');
+  }
+  ctx.fillStyle = isSilhouette ? 'rgba(18, 16, 24, 0.84)' : bodyGrad;
+  ctx.beginPath();
+  ctx.moveTo(-58, 12);
+  ctx.bezierCurveTo(-48, -28, 18, -36, 48, -10);
+  ctx.bezierCurveTo(54, 14, 18, 32, -28, 24);
+  ctx.closePath();
+  ctx.fill();
+
+  if (!isSilhouette) {
+    ctx.strokeStyle = '#09090b';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Heated golden/magma belly plates (scutes)
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 5; i++) {
+      const px = -32 + i * 15;
+      ctx.beginPath();
+      ctx.moveTo(px - 6, 16);
+      ctx.quadraticCurveTo(px, 25, px + 7, 17);
+      ctx.stroke();
+    }
+
+    // Rear clawed talon leg tucked for aerial swoop
+    ctx.fillStyle = '#27272a';
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-24, 16);
+    ctx.lineTo(-34, 42);
+    ctx.lineTo(-16, 46);
+    ctx.lineTo(-8, 22);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // === 4. ARTICULATED NECK & FIERCE HORNED DRAGON HEAD ===
+  ctx.save();
+  ctx.translate(38, -6);
+  ctx.rotate(headAimAngle);
+
+  // Neck segments
+  const neckGrad = ctx.createLinearGradient(-10, -18, 28, 16);
+  if (!isSilhouette) {
+    neckGrad.addColorStop(0, '#27272a');
+    neckGrad.addColorStop(1, '#18181b');
+  }
+  ctx.fillStyle = isSilhouette ? 'rgba(18, 16, 24, 0.86)' : neckGrad;
+  ctx.beginPath();
+  ctx.moveTo(-14, -14);
+  ctx.quadraticCurveTo(12, -22, 28, -12);
+  ctx.lineTo(24, 14);
+  ctx.quadraticCurveTo(4, 18, -16, 12);
+  ctx.closePath();
+  ctx.fill();
+
+  // Head coordinates
+  ctx.save();
+  ctx.translate(28, -2);
+
+  // Swept obsidian-gold horns
+  ctx.fillStyle = isSilhouette ? 'rgba(28, 20, 30, 0.85)' : '#fde047';
+  ctx.beginPath();
+  ctx.moveTo(-2, -12);
+  ctx.quadraticCurveTo(-18, -32, -38, -42);
+  ctx.quadraticCurveTo(-16, -24, 8, -13);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = isSilhouette ? 'rgba(28, 20, 30, 0.85)' : '#f59e0b';
+  ctx.beginPath();
+  ctx.moveTo(4, -9);
+  ctx.quadraticCurveTo(-10, -22, -24, -26);
+  ctx.quadraticCurveTo(-6, -15, 11, -9);
+  ctx.closePath();
+  ctx.fill();
+
+  // Upper armored skull & snout
+  const skullGrad = ctx.createLinearGradient(-12, -18, 44, 6);
+  if (!isSilhouette) {
+    skullGrad.addColorStop(0, '#3f3f46');
+    skullGrad.addColorStop(0.6, '#18181b');
+    skullGrad.addColorStop(1, '#450a0a');
+  }
+  ctx.fillStyle = isSilhouette ? 'rgba(18, 16, 24, 0.9)' : skullGrad;
+  ctx.beginPath();
+  ctx.moveTo(-12, -14);
+  ctx.lineTo(22, -15);
+  ctx.lineTo(44, -6);
+  ctx.lineTo(48, 3);
+  ctx.lineTo(36, 6);
+  ctx.lineTo(12, 4);
+  ctx.lineTo(-10, 6);
+  ctx.closePath();
+  ctx.fill();
+
+  if (!isSilhouette) {
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    // Razor upper fangs
+    ctx.fillStyle = '#f8fafc';
+    for (const fx of [18, 26, 34, 41]) {
+      ctx.beginPath();
+      ctx.moveTo(fx - 2, 4);
+      ctx.lineTo(fx, 11);
+      ctx.lineTo(fx + 2.5, 4);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Incandescent furnace throat glow inside open mouth
+    if (jawOpen > 0.08) {
+      const throat = ctx.createRadialGradient(22, 10, 2, 24, 10, 22);
+      throat.addColorStop(0, '#ffffff');
+      throat.addColorStop(0.45, '#fef08a');
+      throat.addColorStop(1, 'rgba(234, 88, 12, 0)');
+      ctx.fillStyle = throat;
+      ctx.beginPath();
+      ctx.arc(24, 8, 20, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Articulated Lower Jaw
+  ctx.save();
+  ctx.translate(4, 6);
+  ctx.rotate(jawOpen * 0.55);
+  ctx.fillStyle = isSilhouette ? 'rgba(18, 16, 24, 0.9)' : '#27272a';
+  ctx.beginPath();
+  ctx.moveTo(-6, -2);
+  ctx.lineTo(36, 0);
+  ctx.lineTo(32, 9);
+  ctx.lineTo(-6, 10);
+  ctx.closePath();
+  ctx.fill();
+  if (!isSilhouette) {
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    // Lower fangs
+    ctx.fillStyle = '#f8fafc';
+    for (const fx of [14, 23, 31]) {
+      ctx.beginPath();
+      ctx.moveTo(fx - 2, 0);
+      ctx.lineTo(fx, -6);
+      ctx.lineTo(fx + 2, 0);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+
+  // Glowing molten eye with slit pupil
+  if (!isSilhouette) {
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.ellipse(16, -6, 5.5, 3.2, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#991b1b';
+    ctx.fillRect(15.5, -8.5, 1.8, 5);
+  } else {
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.75)';
+    ctx.beginPath();
+    ctx.arc(16, -6, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const worldMouthOffset = {
+    x: 38 + Math.cos(headAimAngle) * 58,
+    y: -6 + Math.sin(headAimAngle) * 58 + 10,
+  };
+  ctx.restore();
+  ctx.restore();
+
+  // === 5. NEAR WING (articulated arm, thumb claw & 4 veined leather membranes) ===
+  ctx.save();
+  const sx = -8;
+  const sy = -10;
+  const elbowX = -46;
+  const elbowY = -58 + shoulderFlap * 0.75;
+  const wristX = -108;
+  const wristY = -92 + tipFlap * 0.85;
+
+  const wingGrad = ctx.createLinearGradient(sx, sy, wristX - 60, wristY + 40);
+  if (!isSilhouette) {
+    wingGrad.addColorStop(0, '#991b1b');
+    wingGrad.addColorStop(0.45, '#450a0a');
+    wingGrad.addColorStop(1, '#180509');
+  }
+  ctx.fillStyle = isSilhouette ? 'rgba(24, 16, 26, 0.78)' : wingGrad;
+
+  const tip1X = -182;
+  const tip1Y = -66 + tipFlap * 1.15;
+  const tip2X = -152;
+  const tip2Y = -14 + tipFlap * 0.8;
+  const tip3X = -106;
+  const tip3Y = 16 + shoulderFlap * 0.45;
+  const tip4X = -60;
+  const tip4Y = 26 + shoulderFlap * 0.25;
+
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(elbowX, elbowY);
+  ctx.lineTo(wristX, wristY);
+  ctx.lineTo(tip1X, tip1Y);
+  ctx.quadraticCurveTo((tip1X + tip2X) * 0.52, (tip1Y + tip2Y) * 0.5 - 12, tip2X, tip2Y);
+  ctx.quadraticCurveTo((tip2X + tip3X) * 0.52, (tip2Y + tip3Y) * 0.5 - 10, tip3X, tip3Y);
+  ctx.quadraticCurveTo((tip3X + tip4X) * 0.52, (tip3Y + tip4Y) * 0.5 - 8, tip4X, tip4Y);
+  ctx.quadraticCurveTo(-30, 14, sx - 6, sy + 12);
+  ctx.closePath();
+  ctx.fill();
+
+  if (!isSilhouette) {
+    ctx.strokeStyle = '#f97316';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Articulated wing bones radiating from wrist
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(elbowX, elbowY);
+    ctx.lineTo(wristX, wristY);
+    ctx.lineTo(tip1X, tip1Y);
+    ctx.moveTo(wristX, wristY);
+    ctx.lineTo(tip2X, tip2Y);
+    ctx.moveTo(wristX, wristY);
+    ctx.lineTo(tip3X, tip3Y);
+    ctx.moveTo(wristX, wristY);
+    ctx.lineTo(tip4X, tip4Y);
+    ctx.stroke();
+
+    // Wing thumb claw
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.moveTo(wristX, wristY);
+    ctx.lineTo(wristX + 10, wristY - 14);
+    ctx.lineTo(wristX + 14, wristY - 2);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  return { mouthX: worldMouthOffset.x, mouthY: worldMouthOffset.y };
+}
+
+/**
+ * Ambient flying High Dragon for background skies (Arena & Lobby HQ windows).
+ */
+export function drawRealisticFlyingDragon(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  facing: 1 | -1,
+  time: number,
+  flapSpeed = 5.4
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(facing * scale, scale);
+  drawDragonAnatomy(ctx, {
+    time,
+    flapSpeed,
+    jawOpen: 0.12,
+    headAimAngle: 0.08,
+    isSilhouette: true,
+  });
+  ctx.restore();
+}
+
+/**
  * Massive animated High Dragon that swoops down from the caldera sky and breathes
- * a roaring cone of Dragonfire onto the defeated player during the Finisher!
+ * a roaring, multi-layered Dragonfire inferno onto the defeated player during the Finisher!
  */
 export function drawSwoopingDragonFinisher(
   ctx: CanvasRenderingContext2D,
@@ -982,125 +1492,106 @@ export function drawSwoopingDragonFinisher(
   progress: number, // 0..1 across finisher duration
   time: number
 ): void {
-  // Swoop curve from upper-center sky down to hover above defeated fighter
+  // Swoop curve from upper sky down to hover menacingly above defeated fighter
   const descend = Math.min(1, progress / 0.42);
   const ease = 1 - Math.pow(1 - descend, 3);
-  const dragonX = targetX + (1 - ease) * -280;
-  const dragonY = targetY - 240 + (1 - ease) * -360 + Math.sin(time * 9) * 10;
-  const wingFlap = Math.sin(time * 16) * 48;
+  const dragonX = targetX + (1 - ease) * -320 - 65;
+  const dragonY = targetY - 255 + (1 - ease) * -380 + Math.sin(time * 9) * 10;
+
+  const isBreathing = progress > 0.22 && progress < 0.94;
+  const jawOpen = isBreathing ? 0.85 + Math.sin(time * 24) * 0.12 : 0.25 + descend * 0.45;
+  const headAngle = Math.atan2(targetY - 40 - dragonY, targetX - dragonX);
 
   ctx.save();
   ctx.translate(dragonX, dragonY);
-
-  // Giant Back Wing
-  ctx.fillStyle = '#450a0a';
-  ctx.strokeStyle = '#f97316';
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.moveTo(-20, -10);
-  ctx.quadraticCurveTo(-90, -120 + wingFlap, -165, -45 + wingFlap);
-  ctx.quadraticCurveTo(-95, -25, -40, 10);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Dragon Torso & Tail
-  ctx.fillStyle = '#18181b';
-  ctx.beginPath();
-  ctx.ellipse(-25, 0, 58, 24, -0.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#f59e0b';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  // Muscular Neck & Horned Dragon Head aimed toward target
-  const headAngle = Math.atan2(targetY - 50 - dragonY, targetX - dragonX);
-  ctx.save();
-  ctx.translate(22, 6);
-  ctx.rotate(headAngle * 0.45);
-
-  ctx.fillStyle = '#27272a';
-  ctx.beginPath();
-  ctx.moveTo(-10, -14);
-  ctx.lineTo(36, -12);
-  ctx.lineTo(48, 2);
-  ctx.lineTo(24, 16);
-  ctx.lineTo(-10, 12);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = '#fbbf24';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  // Horns
-  ctx.fillStyle = '#fde047';
-  ctx.beginPath();
-  ctx.moveTo(8, -12);
-  ctx.lineTo(-12, -38);
-  ctx.lineTo(18, -14);
-  ctx.fill();
-
-  // Glowing molten eye
-  ctx.fillStyle = '#fef08a';
-  ctx.beginPath();
-  ctx.arc(24, -4, 4.5, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Open roaring jaw
-  ctx.fillStyle = '#7f1d1d';
-  ctx.beginPath();
-  ctx.moveTo(20, 6);
-  ctx.lineTo(44, 14);
-  ctx.lineTo(20, 18);
-  ctx.closePath();
-  ctx.fill();
+  ctx.scale(1.22, 1.22);
+  const { mouthX, mouthY } = drawDragonAnatomy(ctx, {
+    time,
+    flapSpeed: 12.5,
+    jawOpen,
+    headAimAngle: headAngle * 0.55,
+    isSilhouette: false,
+  });
   ctx.restore();
 
-  // Front Wing
-  ctx.fillStyle = '#7f1d1d';
-  ctx.strokeStyle = '#fbbf24';
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.moveTo(-10, 2);
-  ctx.quadraticCurveTo(-55, -135 - wingFlap, -140, -70 - wingFlap);
-  ctx.quadraticCurveTo(-70, -15, -22, 16);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
+  const worldMouthX = dragonX + mouthX * 1.22;
+  const worldMouthY = dragonY + mouthY * 1.22;
 
-  ctx.restore();
-
-  // Incinerating Dragonfire Breath Beam (active after descent reaches ~0.25)
-  if (progress > 0.24 && progress < 0.92) {
-    const mouthX = dragonX + 52;
-    const mouthY = dragonY + 18;
-    const fireAlpha = progress > 0.78 ? (0.92 - progress) / 0.14 : 1;
+  // Volumetric Multi-Layered Dragonfire Breath Cone + Scorching Inferno Pool
+  if (isBreathing) {
+    const breathProgress = Math.min(1, (progress - 0.22) / 0.12);
+    const fireAlpha = progress > 0.8 ? (0.94 - progress) / 0.14 : 1;
+    const beamEndX = worldMouthX + (targetX - worldMouthX) * breathProgress;
+    const beamEndY = worldMouthY + (targetY + 8 - worldMouthY) * breathProgress;
 
     ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = Math.max(0, Math.min(1, fireAlpha));
-    const grad = ctx.createLinearGradient(mouthX, mouthY, targetX, targetY);
-    grad.addColorStop(0, '#ffffff');
-    grad.addColorStop(0.25, '#fef08a');
-    grad.addColorStop(0.6, '#f97316');
-    grad.addColorStop(1, 'rgba(220, 38, 38, 0)');
 
-    ctx.fillStyle = grad;
+    // Outer crimson/orange turbulent flame envelope
+    const outerGrad = ctx.createLinearGradient(worldMouthX, worldMouthY, beamEndX, beamEndY);
+    outerGrad.addColorStop(0, 'rgba(251, 146, 60, 0.95)');
+    outerGrad.addColorStop(0.55, 'rgba(234, 88, 12, 0.8)');
+    outerGrad.addColorStop(1, 'rgba(185, 28, 28, 0)');
+    ctx.fillStyle = outerGrad;
+    const spread = (58 + Math.sin(time * 32) * 10) * breathProgress;
     ctx.beginPath();
-    ctx.moveTo(mouthX, mouthY);
-    ctx.lineTo(targetX - 54, targetY + 18);
-    ctx.lineTo(targetX + 58, targetY + 18);
+    ctx.moveTo(worldMouthX, worldMouthY);
+    ctx.lineTo(beamEndX - spread, beamEndY + 14);
+    ctx.lineTo(beamEndX + spread, beamEndY + 14);
     ctx.closePath();
     ctx.fill();
 
-    // Ground inferno pool under victim
-    const pool = ctx.createRadialGradient(targetX, targetY - 10, 8, targetX, targetY - 10, 95);
-    pool.addColorStop(0, 'rgba(254, 240, 138, 0.9)');
-    pool.addColorStop(0.45, 'rgba(249, 115, 22, 0.7)');
-    pool.addColorStop(1, 'rgba(185, 28, 28, 0)');
-    ctx.fillStyle = pool;
+    // Inner incandescent white-gold plasma core stream
+    const coreGrad = ctx.createLinearGradient(worldMouthX, worldMouthY, beamEndX, beamEndY);
+    coreGrad.addColorStop(0, '#ffffff');
+    coreGrad.addColorStop(0.35, '#fef08a');
+    coreGrad.addColorStop(0.8, 'rgba(249, 115, 22, 0.55)');
+    coreGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+    ctx.fillStyle = coreGrad;
+    const coreSpread = 24 * breathProgress;
     ctx.beginPath();
-    ctx.ellipse(targetX, targetY - 10, 95, 50, 0, 0, Math.PI * 2);
+    ctx.moveTo(worldMouthX, worldMouthY);
+    ctx.lineTo(beamEndX - coreSpread, beamEndY + 10);
+    ctx.lineTo(beamEndX + coreSpread, beamEndY + 10);
+    ctx.closePath();
     ctx.fill();
+
+    // Swirling dragonfire shock rings along the beam
+    for (let i = 0; i < 4; i++) {
+      const t = ((time * 2.8 + i * 0.25) % 1) * breathProgress;
+      const rx = worldMouthX + (targetX - worldMouthX) * t;
+      const ry = worldMouthY + (targetY - worldMouthY) * t;
+      ctx.strokeStyle = 'rgba(254, 240, 138, 0.55)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.ellipse(rx, ry, 14 + t * 34, 7 + t * 14, headAngle + Math.PI / 2, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Blazing Ground Inferno Pool + Rising Flame Tongues
+    if (breathProgress > 0.65) {
+      const pool = ctx.createRadialGradient(targetX, targetY - 12, 8, targetX, targetY - 12, 125);
+      pool.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+      pool.addColorStop(0.25, 'rgba(254, 240, 138, 0.85)');
+      pool.addColorStop(0.6, 'rgba(249, 115, 22, 0.55)');
+      pool.addColorStop(1, 'rgba(185, 28, 28, 0)');
+      ctx.fillStyle = pool;
+      ctx.beginPath();
+      ctx.ellipse(targetX, targetY - 10, 125, 62, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Dynamic rising fire plumes
+      for (let i = 0; i < 7; i++) {
+        const px = targetX + Math.sin(time * 14 + i * 2.1) * 52;
+        const py = targetY - 18 - ((time * 140 + i * 26) % 115);
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(251, 146, 60, 0.65)' : 'rgba(254, 240, 138, 0.65)';
+        ctx.beginPath();
+        ctx.arc(px, py, 14 - ((targetY - py) / 115) * 8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
     ctx.restore();
   }
 }
@@ -1212,10 +1703,13 @@ export function drawRagdollLimbs(
     }
 
     if (burning) {
-      ctx.fillStyle = Math.sin(time * 22 + limb.x) > 0 ? 'rgba(251, 146, 60, 0.7)' : 'rgba(254, 240, 138, 0.7)';
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = Math.sin(time * 22 + limb.x) > 0 ? 'rgba(251, 146, 60, 0.78)' : 'rgba(254, 240, 138, 0.78)';
       ctx.beginPath();
-      ctx.arc(0, -6, 8, 0, Math.PI * 2);
+      ctx.arc(0, -6, 9, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
     }
     ctx.restore();
   }

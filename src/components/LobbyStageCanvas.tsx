@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { gameAudio } from '../game/audio';
 import { LOBBY_BG_URL } from '../game/catalog';
-import { drawCharacterRig } from '../game/characterRenderer';
+import { drawCharacterRig, drawRealisticFlyingDragon } from '../game/characterRenderer';
 import { CharacterId, WeaponId } from '../game/types';
 
 interface LobbyStageCanvasProps {
@@ -83,26 +83,12 @@ export function LobbyStageCanvas({ characterId, weaponId }: LobbyStageCanvasProp
         ctx.fillRect(0, 0, w, h);
       }
 
-      // Flying dragon silhouette outside the arched Dragon Spire windows
+      // Realistic articulated flying dragon patrolling outside Dragon Spire HQ
       dragonX += dt * 0.045;
       if (dragonX > 1.2) dragonX = -0.2;
-      const dx = dragonX * w * 0.55;
-      const dy = h * 0.28 + Math.sin(elapsed * 1.5) * 14;
-      const flap = Math.sin(elapsed * 4.8) * 12;
-      ctx.save();
-      ctx.translate(dx, dy);
-      ctx.fillStyle = 'rgba(15, 12, 18, 0.55)';
-      ctx.beginPath();
-      ctx.moveTo(22, 0);
-      ctx.lineTo(6, -3);
-      ctx.lineTo(-8, -16 - flap);
-      ctx.lineTo(-16, -2);
-      ctx.lineTo(-36, 1);
-      ctx.lineTo(-14, 5);
-      ctx.lineTo(-4, 15 + flap * 0.6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
+      const dx = dragonX * w * 0.62;
+      const dy = h * 0.27 + Math.sin(elapsed * 1.5) * 14;
+      drawRealisticFlyingDragon(ctx, dx, dy, Math.min(0.46, Math.max(0.28, w / 2800)), 1, elapsed, 5.2);
 
       // Atmospheric floor vignette for HUD legibility
       const scrim = ctx.createRadialGradient(w * 0.5, h * 0.54, h * 0.14, w * 0.5, h * 0.5, w * 0.72);

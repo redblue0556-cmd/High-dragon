@@ -22,10 +22,10 @@
 
 Project ini sudah dilengkapi workflow **GitHub Actions** (`.github/workflows/android-apk.yml`) dan konfigurasi **Capacitor** (`capacitor.config.ts`).
 
-1. Buat repository baru di GitHub (misalnya `highdragon-game`).
+1. Buka repository GitHub Anda **`high-dragon`** (atau buat baru jika belum ada).
 2. Hubungkan dan push folder ini ke GitHub:
    ```bash
-   git remote add origin https://github.com/USERNAME/highdragon-game.git
+   git remote add origin https://github.com/USERNAME/high-dragon.git
    git branch -M main
    git push -u origin main
    ```
