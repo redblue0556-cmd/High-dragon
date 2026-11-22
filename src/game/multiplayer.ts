@@ -1,9 +1,10 @@
+import { GLOBAL_MQTT_BROKERS, MqttWssSession } from './mqttRelay';
 import { CharacterId, RoomSnapshot, WeaponId } from './types';
 
-export type TransportMode = 'idle' | 'connecting' | 'ws' | 'http' | 'error';
+export type TransportMode = 'idle' | 'connecting' | 'relay' | 'ws' | 'http' | 'error';
 
 export type MultiplayerEvent =
-  | { type: 'connected'; transport: 'ws' | 'http' }
+  | { type: 'connected'; transport: 'relay' | 'ws' | 'http' }
   | { type: 'disconnected' }
   | { type: 'transport:status'; status: TransportMode; endpoint: string }
   | { type: 'room:joined'; slot: 'P1' | 'P2'; room: RoomSnapshot }
@@ -24,7 +25,20 @@ export type MultiplayerEvent =
       nextWind: number;
     };
 
-const SERVER_OVERRIDE_KEY = 'high_dragon_server_url_v1';
+const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateRoomCode(): string {
+  let code = '';
+  for (let i = 0; i < 5; i++) {
+    code += ROOM_CHARS[Math.floor(Math.random() * ROOM_CHARS.length)];
+  }
+  return code;
+}
+
+function rollWind(): number {
+  const w = (Math.random() * 2 - 1) * 3.8;
+  return Number(w.toFixed(1));
+}
 
 function getClientId(): string {
   const key = 'high_dragon_client_id_v1';
@@ -48,105 +62,763 @@ function isCapacitorRuntime(): boolean {
   );
 }
 
-function normalizeBaseHttpUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, '');
-  if (!trimmed) return '';
-  if (trimmed.startsWith('wss://')) return 'https://' + trimmed.slice(6).replace(/\/ws$/, '');
-  if (trimmed.startsWith('ws://')) return 'http://' + trimmed.slice(5).replace(/\/ws$/, '');
-  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
-    return trimmed.replace(/\/ws$/, '');
-  }
-  return 'https://' + trimmed.replace(/\/ws$/, '');
+function cloneRoom(room: RoomSnapshot): RoomSnapshot {
+  return {
+    ...room,
+    p1: { ...room.p1 },
+    p2: room.p2 ? { ...room.p2 } : null,
+  };
 }
 
 class MultiplayerClient {
+  // Global code-only MQTT/WSS relay state
+  private mqttSession: MqttWssSession | null = null;
+  private relayHostRoom: RoomSnapshot | null = null;
+  private relayP2ClientId: string | null = null;
+  private relayP2LastSeen = 0;
+  private relayHeartbeatTimer: number | null = null;
+  private lastAimSentMs = 0;
+  private activeOpSeq = 0;
+
+  // Same-origin WS + HTTP fallback (for local/offline browser environments)
   private ws: WebSocket | null = null;
-  private listeners = new Set<(ev: MultiplayerEvent) => void>();
   private queue: Record<string, unknown>[] = [];
   private pingTimer: number | null = null;
   private pollTimer: number | null = null;
   private reconnectTimer: number | null = null;
   private wsConnectTimeout: number | null = null;
-  private transport: TransportMode = 'idle';
   private eventSeq = 0;
   private manualLeave = false;
+
+  private listeners = new Set<(ev: MultiplayerEvent) => void>();
+  private transport: TransportMode = 'idle';
 
   public clientId = getClientId();
   public currentRoom: RoomSnapshot | null = null;
   public mySlot: 'P1' | 'P2' | null = null;
 
-  public getDefaultServerOrigin(): string {
-    const envWsUrl = (import.meta.env.VITE_WS_URL as string | undefined) || '';
-    if (envWsUrl.trim().length > 0) {
-      return normalizeBaseHttpUrl(envWsUrl);
-    }
-    if (isCapacitorRuntime()) {
-      return 'https://highdragon.com';
-    }
-    if (typeof window !== 'undefined') {
-      return window.location.origin;
-    }
-    return 'https://highdragon.com';
-  }
-
-  public getConfiguredServerOrigin(): string {
-    try {
-      const saved = localStorage.getItem(SERVER_OVERRIDE_KEY);
-      if (saved && saved.trim().length > 0) {
-        return normalizeBaseHttpUrl(saved);
-      }
-    } catch {
-      // Ignore storage access errors
-    }
-    return this.getDefaultServerOrigin();
-  }
-
-  public setCustomServerOrigin(rawUrl: string): string {
-    const normalized = normalizeBaseHttpUrl(rawUrl);
-    try {
-      if (normalized) {
-        localStorage.setItem(SERVER_OVERRIDE_KEY, normalized);
-      } else {
-        localStorage.removeItem(SERVER_OVERRIDE_KEY);
-      }
-    } catch {
-      // Ignore storage access errors
-    }
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
-    }
-    this.stopPolling();
-    this.setTransport('idle');
-    return this.getConfiguredServerOrigin();
-  }
-
-  public getWsUrl(): string {
-    const origin = this.getConfiguredServerOrigin();
-    if (origin.startsWith('https://')) {
-      return `wss://${origin.slice(8)}/ws`;
-    }
-    if (origin.startsWith('http://')) {
-      return `ws://${origin.slice(7)}/ws`;
-    }
-    return `wss://${origin}/ws`;
-  }
-
-  public getHttpBaseUrl(): string {
-    return this.getConfiguredServerOrigin();
-  }
-
   public getTransportMode(): TransportMode {
     return this.transport;
   }
 
-  private setTransport(status: TransportMode): void {
+  private setTransport(status: TransportMode, endpoint = ''): void {
     this.transport = status;
+    this.emit({ type: 'transport:status', status, endpoint });
+  }
+
+  public subscribe(fn: (ev: MultiplayerEvent) => void): () => void {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+
+  private emit(ev: MultiplayerEvent): void {
+    for (const fn of this.listeners) fn(ev);
+  }
+
+  private handleIncomingEvent(data: MultiplayerEvent): void {
+    if (data.type === 'room:joined') {
+      this.mySlot = data.slot;
+      this.currentRoom = data.room;
+    } else if (data.type === 'room:state' || data.type === 'match:started') {
+      this.currentRoom = data.room;
+    }
+    this.emit(data);
+  }
+
+  private resetAllTransports(): void {
+    this.manualLeave = true;
+    this.clearTimers();
+    this.stopPolling();
+    this.queue = [];
+
+    if (this.relayHeartbeatTimer !== null) {
+      window.clearInterval(this.relayHeartbeatTimer);
+      this.relayHeartbeatTimer = null;
+    }
+    if (this.mqttSession) {
+      this.mqttSession.close();
+      this.mqttSession = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws.close();
+      } catch {
+        // Ignore
+      }
+      this.ws = null;
+    }
+    this.relayHostRoom = null;
+    this.relayP2ClientId = null;
+    this.currentRoom = null;
+    this.mySlot = null;
+  }
+
+  // =========================================================================
+  // Global Code-Only Mabar Relay (works across APK & Web with ONLY 5-char code)
+  // =========================================================================
+
+  private roomTopicC2H(code: string): string {
+    return `highdragon/mabar/v3/${code}/c2h`;
+  }
+
+  private roomTopicH2C(code: string): string {
+    return `highdragon/mabar/v3/${code}/h2c`;
+  }
+
+  private broadcastFromHost(payload: Record<string, unknown>): void {
+    if (!this.relayHostRoom || !this.mqttSession) return;
+    this.mqttSession.publish(this.roomTopicH2C(this.relayHostRoom.code), payload);
+  }
+
+  private handleHostIncomingMessage(rawPayload: string): void {
+    if (!this.relayHostRoom) return;
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(rawPayload) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    const type = String(msg.type || '');
+    const senderId = String(msg.clientId || '');
+    const room = this.relayHostRoom;
+
+    if (type === 'relay:pong') {
+      if (this.relayP2ClientId && senderId === this.relayP2ClientId) {
+        this.relayP2LastSeen = Date.now();
+        if (room.p2 && !room.p2.connected) {
+          room.p2.connected = true;
+          const snap = cloneRoom(room);
+          this.broadcastFromHost({ type: 'room:state', room: snap });
+          this.handleIncomingEvent({ type: 'room:state', room: snap });
+        }
+      }
+      return;
+    }
+
+    if (type === 'room:join') {
+      if (this.relayP2ClientId && this.relayP2ClientId !== senderId && room.p2 && room.p2.connected) {
+        this.broadcastFromHost({
+          type: 'room:error',
+          targetClientId: senderId,
+          message: `Room ${room.code} sudah penuh (2/2 pemain).`,
+        });
+        return;
+      }
+
+      this.relayP2ClientId = senderId;
+      this.relayP2LastSeen = Date.now();
+      room.p2 = {
+        slot: 'P2',
+        name: String(msg.name || 'Player 2').slice(0, 20),
+        charId: (String(msg.charId || 'ironclad') as CharacterId),
+        weaponId: (String(msg.weaponId || 'plasma_grenade') as WeaponId),
+        ready: true,
+        connected: true,
+      };
+
+      const snap = cloneRoom(room);
+      this.broadcastFromHost({
+        type: 'room:joined',
+        targetClientId: senderId,
+        slot: 'P2',
+        room: snap,
+      });
+      this.broadcastFromHost({ type: 'room:state', room: snap });
+      this.handleIncomingEvent({ type: 'room:state', room: snap });
+      return;
+    }
+
+    // All subsequent P2 actions must come from the joined P2 client
+    if (!room.p2 || senderId !== this.relayP2ClientId) return;
+    this.relayP2LastSeen = Date.now();
+    room.p2.connected = true;
+
+    if (type === 'player:update') {
+      if (msg.charId) room.p2.charId = String(msg.charId) as CharacterId;
+      if (msg.weaponId) room.p2.weaponId = String(msg.weaponId) as WeaponId;
+      if (msg.name) room.p2.name = String(msg.name).slice(0, 20);
+      const snap = cloneRoom(room);
+      this.broadcastFromHost({ type: 'room:state', room: snap });
+      this.handleIncomingEvent({ type: 'room:state', room: snap });
+      return;
+    }
+
+    if (type === 'match:rematch') {
+      room.status = 'PLAYING';
+      room.turn = 'P1';
+      room.round = 1;
+      room.wind = rollWind();
+      room.turnSeq = 0;
+      const snap = cloneRoom(room);
+      const ev = { type: 'match:started', room: snap } as const;
+      this.broadcastFromHost(ev);
+      this.handleIncomingEvent(ev);
+      return;
+    }
+
+    if (type === 'weapon:switch' && room.status === 'PLAYING' && room.turn === 'P2') {
+      const weaponId = String(msg.weaponId || room.p2.weaponId) as WeaponId;
+      room.p2.weaponId = weaponId;
+      const ev = { type: 'weapon:switched', slot: 'P2', weaponId } as const;
+      this.broadcastFromHost(ev);
+      this.handleIncomingEvent(ev);
+      return;
+    }
+
+    if (type === 'aim:sync' && room.status === 'PLAYING' && room.turn === 'P2') {
+      const ev = {
+        type: 'aim:synced',
+        slot: 'P2',
+        angleDeg: Number(msg.angleDeg || 34),
+        powerPct: Number(msg.powerPct || 68),
+        pulling: Boolean(msg.pulling),
+      } as const;
+      this.broadcastFromHost(ev);
+      this.handleIncomingEvent(ev);
+      return;
+    }
+
+    if (type === 'shot:fire' && room.status === 'PLAYING' && room.turn === 'P2') {
+      const angleDeg = Math.max(4, Math.min(82, Number(msg.angleDeg || 35)));
+      const powerPct = Math.max(15, Math.min(100, Number(msg.powerPct || 65)));
+      const weaponId = String(msg.weaponId || room.p2.weaponId) as WeaponId;
+      room.p2.weaponId = weaponId;
+
+      const nextTurn: 'P1' | 'P2' = 'P1';
+      const nextRound = room.round + 1;
+      const nextWind = rollWind();
+
+      room.turnSeq += 1;
+      room.turn = nextTurn;
+      room.round = nextRound;
+      room.wind = nextWind;
+
+      const ev = {
+        type: 'shot:fired',
+        turnSeq: room.turnSeq,
+        owner: 'P2',
+        angleDeg,
+        powerPct,
+        weaponId,
+        nextTurn,
+        nextRound,
+        nextWind,
+      } as const;
+      this.broadcastFromHost(ev);
+      this.handleIncomingEvent(ev);
+      return;
+    }
+
+    if (type === 'match:ended') {
+      room.status = 'LOBBY';
+      const snap = cloneRoom(room);
+      this.broadcastFromHost({ type: 'room:state', room: snap });
+      this.handleIncomingEvent({ type: 'room:state', room: snap });
+      return;
+    }
+
+    if (type === 'room:leave') {
+      this.relayP2ClientId = null;
+      room.p2 = null;
+      room.status = 'LOBBY';
+      const snap = cloneRoom(room);
+      this.broadcastFromHost({ type: 'room:state', room: snap });
+      this.handleIncomingEvent({ type: 'room:state', room: snap });
+    }
+  }
+
+  private handleGuestIncomingMessage(rawPayload: string): void {
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(rawPayload) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    const type = String(msg.type || '');
+    if (type === 'relay:ping') {
+      if (this.currentRoom && this.mqttSession) {
+        this.mqttSession.publish(this.roomTopicC2H(this.currentRoom.code), {
+          type: 'relay:pong',
+          clientId: this.clientId,
+        });
+      }
+      return;
+    }
+
+    if (msg.targetClientId && String(msg.targetClientId) !== this.clientId) {
+      return;
+    }
+
+    if (type === 'room:closed') {
+      this.emit({ type: 'room:error', message: String(msg.message || 'Host menutup room.') });
+      this.emit({ type: 'disconnected' });
+      return;
+    }
+
+    this.handleIncomingEvent(msg as unknown as MultiplayerEvent);
+  }
+
+  public async createRoom(name: string, charId: CharacterId, weaponId: WeaponId): Promise<void> {
+    this.resetAllTransports();
+    this.manualLeave = false;
+    const opSeq = ++this.activeOpSeq;
+    const code = generateRoomCode();
+    this.setTransport('connecting');
+
+    for (const brokerUrl of GLOBAL_MQTT_BROKERS) {
+      if (opSeq !== this.activeOpSeq || this.manualLeave) return;
+      const session = new MqttWssSession({
+        brokerUrl,
+        clientId: this.clientId,
+        subscribeTopic: this.roomTopicC2H(code),
+        timeoutMs: 3600,
+        onMessage: (_topic, payload) => this.handleHostIncomingMessage(payload),
+        onClose: () => {
+          if (this.mqttSession === session && !this.manualLeave && this.currentRoom) {
+            this.emit({ type: 'disconnected' });
+          }
+        },
+      });
+
+      try {
+        await session.connectAndSubscribe();
+        if (opSeq !== this.activeOpSeq || this.manualLeave) {
+          session.close();
+          return;
+        }
+
+        this.mqttSession = session;
+        this.relayHostRoom = {
+          code,
+          status: 'LOBBY',
+          turn: 'P1',
+          round: 1,
+          wind: rollWind(),
+          turnSeq: 0,
+          p1: {
+            slot: 'P1',
+            name: name.slice(0, 20),
+            charId,
+            weaponId,
+            ready: true,
+            connected: true,
+          },
+          p2: null,
+        };
+
+        this.relayHeartbeatTimer = window.setInterval(() => {
+          if (!this.relayHostRoom || !this.mqttSession) return;
+          this.broadcastFromHost({ type: 'relay:ping', ts: Date.now() });
+          if (
+            this.relayHostRoom.p2 &&
+            this.relayHostRoom.p2.connected &&
+            Date.now() - this.relayP2LastSeen > 18_000
+          ) {
+            this.relayHostRoom.p2.connected = false;
+            const snap = cloneRoom(this.relayHostRoom);
+            this.broadcastFromHost({ type: 'room:state', room: snap });
+            this.handleIncomingEvent({ type: 'room:state', room: snap });
+          }
+        }, 5000);
+
+        this.setTransport('relay', brokerUrl);
+        this.emit({ type: 'connected', transport: 'relay' });
+        this.handleIncomingEvent({
+          type: 'room:joined',
+          slot: 'P1',
+          room: cloneRoom(this.relayHostRoom),
+        });
+        return;
+      } catch {
+        session.close();
+      }
+    }
+
+    // Last-resort same-origin fallback (for local/offline server environments)
+    if (!isCapacitorRuntime()) {
+      this.sendLegacy({ type: 'room:create', clientId: this.clientId, name, charId, weaponId });
+      return;
+    }
+
+    this.setTransport('error');
     this.emit({
-      type: 'transport:status',
-      status,
-      endpoint: this.getConfiguredServerOrigin(),
+      type: 'room:error',
+      message: 'Gagal terhubung ke server Mabar. Pastikan HP/PC terhubung ke internet.',
     });
+  }
+
+  public async joinRoom(
+    rawCode: string,
+    name: string,
+    charId: CharacterId,
+    weaponId: WeaponId
+  ): Promise<void> {
+    const code = rawCode.trim().toUpperCase();
+    if (code.length < 4) {
+      this.emit({ type: 'room:error', message: 'Masukkan kode room yang valid (contoh: K7X2P).' });
+      return;
+    }
+
+    this.resetAllTransports();
+    this.manualLeave = false;
+    const opSeq = ++this.activeOpSeq;
+    this.setTransport('connecting');
+
+    let anyBrokerConnected = false;
+
+    for (const brokerUrl of GLOBAL_MQTT_BROKERS) {
+      if (opSeq !== this.activeOpSeq || this.manualLeave) return;
+
+      let gotHostReply = false;
+      let resolvedEarly = false;
+
+      const joinedPromise = new Promise<'joined' | 'error' | 'timeout'>((resolve) => {
+        let retryTimer: number | null = null;
+        let waitTimer: number | null = null;
+
+        const finish = (outcome: 'joined' | 'error' | 'timeout') => {
+          if (resolvedEarly) return;
+          resolvedEarly = true;
+          if (retryTimer !== null) window.clearTimeout(retryTimer);
+          if (waitTimer !== null) window.clearTimeout(waitTimer);
+          resolve(outcome);
+        };
+
+        const session = new MqttWssSession({
+          brokerUrl,
+          clientId: this.clientId,
+          subscribeTopic: this.roomTopicH2C(code),
+          timeoutMs: 3600,
+          onMessage: (_topic, payload) => {
+            try {
+              const parsed = JSON.parse(payload) as Record<string, unknown>;
+              if (parsed.targetClientId && String(parsed.targetClientId) !== this.clientId) return;
+              if (parsed.type === 'room:joined') {
+                gotHostReply = true;
+                this.mqttSession = session;
+                this.setTransport('relay', brokerUrl);
+                this.emit({ type: 'connected', transport: 'relay' });
+                this.handleIncomingEvent(parsed as unknown as MultiplayerEvent);
+                finish('joined');
+                return;
+              }
+              if (parsed.type === 'room:error' && !gotHostReply) {
+                gotHostReply = true;
+                this.emit({
+                  type: 'room:error',
+                  message: String(parsed.message || `Gagal bergabung ke room ${code}.`),
+                });
+                session.close();
+                finish('error');
+                return;
+              }
+              this.handleGuestIncomingMessage(payload);
+            } catch {
+              // Ignore malformed message
+            }
+          },
+          onClose: () => {
+            if (this.mqttSession === session && !this.manualLeave && this.currentRoom) {
+              this.emit({ type: 'disconnected' });
+            }
+            if (!gotHostReply) {
+              finish('timeout');
+            }
+          },
+        });
+
+        session
+          .connectAndSubscribe()
+          .then(() => {
+            if (opSeq !== this.activeOpSeq || this.manualLeave) {
+              session.close();
+              finish('error');
+              return;
+            }
+            anyBrokerConnected = true;
+            const joinPayload = {
+              type: 'room:join',
+              code,
+              clientId: this.clientId,
+              name: name.slice(0, 20),
+              charId,
+              weaponId,
+            };
+            session.publish(this.roomTopicC2H(code), joinPayload);
+            retryTimer = window.setTimeout(() => {
+              if (!gotHostReply && session.isOpen()) {
+                session.publish(this.roomTopicC2H(code), joinPayload);
+              }
+            }, 950);
+            waitTimer = window.setTimeout(() => {
+              if (!gotHostReply) {
+                session.close();
+                finish('timeout');
+              }
+            }, 2600);
+          })
+          .catch(() => {
+            session.close();
+            finish('timeout');
+          });
+      });
+
+      const result = await joinedPromise;
+      if (result === 'joined' || result === 'error') {
+        return;
+      }
+      // If first broker connected cleanly and still no host replied, no need to keep trying
+      // unless P1 fell back to a secondary broker — try at most one secondary broker quickly.
+    }
+
+    if (!anyBrokerConnected && !isCapacitorRuntime()) {
+      this.sendLegacy({
+        type: 'room:join',
+        code,
+        clientId: this.clientId,
+        name,
+        charId,
+        weaponId,
+      });
+      return;
+    }
+
+    this.setTransport('error');
+    this.emit({
+      type: 'room:error',
+      message: anyBrokerConnected
+        ? `Room ${code} tidak ditemukan atau Host sedang offline.`
+        : 'Gagal terhubung ke server Mabar. Cek koneksi internet kamu.',
+    });
+  }
+
+  public updatePlayer(charId: CharacterId, weaponId: WeaponId, name?: string): void {
+    if (!this.currentRoom) return;
+
+    if (this.transport === 'relay' && this.mqttSession) {
+      if (this.mySlot === 'P1' && this.relayHostRoom) {
+        this.relayHostRoom.p1.charId = charId;
+        this.relayHostRoom.p1.weaponId = weaponId;
+        if (name) this.relayHostRoom.p1.name = name.slice(0, 20);
+        const snap = cloneRoom(this.relayHostRoom);
+        this.broadcastFromHost({ type: 'room:state', room: snap });
+        this.handleIncomingEvent({ type: 'room:state', room: snap });
+      } else if (this.mySlot === 'P2') {
+        this.mqttSession.publish(this.roomTopicC2H(this.currentRoom.code), {
+          type: 'player:update',
+          clientId: this.clientId,
+          charId,
+          weaponId,
+          name,
+        });
+      }
+      return;
+    }
+
+    this.sendLegacy({ type: 'player:update', charId, weaponId, name });
+  }
+
+  public startMatch(): void {
+    if (!this.currentRoom) return;
+
+    if (this.transport === 'relay' && this.mqttSession) {
+      if (this.mySlot === 'P1' && this.relayHostRoom && this.relayHostRoom.p2) {
+        this.relayHostRoom.status = 'PLAYING';
+        this.relayHostRoom.turn = 'P1';
+        this.relayHostRoom.round = 1;
+        this.relayHostRoom.wind = rollWind();
+        this.relayHostRoom.turnSeq = 0;
+        const snap = cloneRoom(this.relayHostRoom);
+        const ev = { type: 'match:started', room: snap } as const;
+        this.broadcastFromHost(ev);
+        this.handleIncomingEvent(ev);
+      }
+      return;
+    }
+
+    this.sendLegacy({ type: 'match:start' });
+  }
+
+  public requestRematch(): void {
+    if (!this.currentRoom) return;
+
+    if (this.transport === 'relay' && this.mqttSession) {
+      if (this.mySlot === 'P1' && this.relayHostRoom && this.relayHostRoom.p2) {
+        this.startMatch();
+      } else if (this.mySlot === 'P2') {
+        this.mqttSession.publish(this.roomTopicC2H(this.currentRoom.code), {
+          type: 'match:rematch',
+          clientId: this.clientId,
+        });
+      }
+      return;
+    }
+
+    this.sendLegacy({ type: 'match:rematch' });
+  }
+
+  public endMatch(): void {
+    if (!this.currentRoom) return;
+
+    if (this.transport === 'relay' && this.mqttSession) {
+      if (this.mySlot === 'P1' && this.relayHostRoom) {
+        this.relayHostRoom.status = 'LOBBY';
+        const snap = cloneRoom(this.relayHostRoom);
+        this.broadcastFromHost({ type: 'room:state', room: snap });
+        this.handleIncomingEvent({ type: 'room:state', room: snap });
+      } else if (this.mySlot === 'P2') {
+        this.mqttSession.publish(this.roomTopicC2H(this.currentRoom.code), {
+          type: 'match:ended',
+          clientId: this.clientId,
+        });
+      }
+      return;
+    }
+
+    this.sendLegacy({ type: 'match:ended' });
+  }
+
+  public switchWeapon(weaponId: WeaponId): void {
+    if (!this.currentRoom) return;
+
+    if (this.transport === 'relay' && this.mqttSession) {
+      if (this.mySlot === 'P1' && this.relayHostRoom && this.relayHostRoom.turn === 'P1') {
+        this.relayHostRoom.p1.weaponId = weaponId;
+        const ev = { type: 'weapon:switched', slot: 'P1', weaponId } as const;
+        this.broadcastFromHost(ev);
+        this.handleIncomingEvent(ev);
+      } else if (this.mySlot === 'P2') {
+        this.mqttSession.publish(this.roomTopicC2H(this.currentRoom.code), {
+          type: 'weapon:switch',
+          clientId: this.clientId,
+          weaponId,
+        });
+      }
+      return;
+    }
+
+    this.sendLegacy({ type: 'weapon:switch', weaponId });
+  }
+
+  public syncAim(angleDeg: number, powerPct: number, pulling: boolean): void {
+    if (!this.currentRoom) return;
+
+    const now = Date.now();
+    if (pulling && now - this.lastAimSentMs < 75) return;
+    this.lastAimSentMs = now;
+
+    if (this.transport === 'relay' && this.mqttSession) {
+      if (this.mySlot === 'P1' && this.relayHostRoom && this.relayHostRoom.turn === 'P1') {
+        this.broadcastFromHost({
+          type: 'aim:synced',
+          slot: 'P1',
+          angleDeg,
+          powerPct,
+          pulling,
+        });
+      } else if (this.mySlot === 'P2') {
+        this.mqttSession.publish(this.roomTopicC2H(this.currentRoom.code), {
+          type: 'aim:sync',
+          clientId: this.clientId,
+          angleDeg,
+          powerPct,
+          pulling,
+        });
+      }
+      return;
+    }
+
+    this.sendLegacy({ type: 'aim:sync', angleDeg, powerPct, pulling });
+  }
+
+  public fireShot(angleDeg: number, powerPct: number, weaponId: WeaponId): void {
+    if (!this.currentRoom) return;
+
+    if (this.transport === 'relay' && this.mqttSession) {
+      if (this.mySlot === 'P1' && this.relayHostRoom && this.relayHostRoom.turn === 'P1') {
+        const clampedAngle = Math.max(4, Math.min(82, angleDeg));
+        const clampedPower = Math.max(15, Math.min(100, powerPct));
+        this.relayHostRoom.p1.weaponId = weaponId;
+
+        const nextTurn: 'P1' | 'P2' = 'P2';
+        const nextRound = this.relayHostRoom.round;
+        const nextWind = this.relayHostRoom.wind;
+
+        this.relayHostRoom.turnSeq += 1;
+        this.relayHostRoom.turn = nextTurn;
+        this.relayHostRoom.round = nextRound;
+        this.relayHostRoom.wind = nextWind;
+
+        const ev = {
+          type: 'shot:fired',
+          turnSeq: this.relayHostRoom.turnSeq,
+          owner: 'P1',
+          angleDeg: clampedAngle,
+          powerPct: clampedPower,
+          weaponId,
+          nextTurn,
+          nextRound,
+          nextWind,
+        } as const;
+        this.broadcastFromHost(ev);
+        this.handleIncomingEvent(ev);
+      } else if (this.mySlot === 'P2') {
+        this.mqttSession.publish(this.roomTopicC2H(this.currentRoom.code), {
+          type: 'shot:fire',
+          clientId: this.clientId,
+          angleDeg,
+          powerPct,
+          weaponId,
+        });
+      }
+      return;
+    }
+
+    this.sendLegacy({ type: 'shot:fire', angleDeg, powerPct, weaponId });
+  }
+
+  public leaveRoom(): void {
+    if (this.transport === 'relay' && this.mqttSession && this.currentRoom) {
+      if (this.mySlot === 'P1') {
+        this.broadcastFromHost({
+          type: 'room:closed',
+          message: 'Host telah meninggalkan room Mabar.',
+        });
+      } else {
+        this.mqttSession.publish(this.roomTopicC2H(this.currentRoom.code), {
+          type: 'room:leave',
+          clientId: this.clientId,
+        });
+      }
+    } else if (this.currentRoom) {
+      if (this.transport === 'http') {
+        void this.httpAction({ type: 'room:leave' });
+      } else if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'room:leave' }));
+      }
+    }
+
+    this.activeOpSeq++;
+    this.resetAllTransports();
+    this.setTransport('idle');
+  }
+
+  // =========================================================================
+  // Local Same-Origin Express Fallback (/ws + /api/mabar/*)
+  // =========================================================================
+
+  private getSameOriginHttpUrl(): string {
+    return typeof window !== 'undefined' ? window.location.origin : '';
+  }
+
+  private getSameOriginWsUrl(): string {
+    if (typeof window === 'undefined') return '';
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${window.location.host}/ws`;
   }
 
   private clearTimers(): void {
@@ -182,7 +854,7 @@ class MultiplayerClient {
         return;
       }
       try {
-        const url = `${this.getHttpBaseUrl()}/api/mabar/poll?code=${encodeURIComponent(
+        const url = `${this.getSameOriginHttpUrl()}/api/mabar/poll?code=${encodeURIComponent(
           this.currentRoom.code
         )}&clientId=${encodeURIComponent(this.clientId)}&since=${this.eventSeq}`;
         const res = await fetch(url);
@@ -198,41 +870,21 @@ class MultiplayerClient {
           eventSeq?: number;
           events?: MultiplayerEvent[];
         };
-        if (typeof data.eventSeq === 'number') {
-          this.eventSeq = data.eventSeq;
-        }
+        if (typeof data.eventSeq === 'number') this.eventSeq = data.eventSeq;
         if (data.events && data.events.length > 0) {
-          for (const ev of data.events) {
-            this.handleIncomingEvent(ev);
-          }
-        } else if (data.room) {
-          const prevJson = JSON.stringify(this.currentRoom);
-          const nextJson = JSON.stringify(data.room);
-          if (prevJson !== nextJson) {
-            this.handleIncomingEvent({ type: 'room:state', room: data.room });
-          }
+          for (const ev of data.events) this.handleIncomingEvent(ev);
+        } else if (data.room && JSON.stringify(this.currentRoom) !== JSON.stringify(data.room)) {
+          this.handleIncomingEvent({ type: 'room:state', room: data.room });
         }
       } catch {
-        // Transient network hiccup — next poll interval will recover
+        // Transient network hiccup
       }
     }, 350);
-  }
-
-  private handleIncomingEvent(data: MultiplayerEvent): void {
-    if (data.type === 'room:joined') {
-      this.mySlot = data.slot;
-      this.currentRoom = data.room;
-    } else if (data.type === 'room:state' || data.type === 'match:started') {
-      this.currentRoom = data.room;
-    }
-    this.emit(data);
   }
 
   private async fallbackQueueToHttp(): Promise<void> {
     const pending = [...this.queue];
     this.queue = [];
-    if (pending.length === 0) return;
-
     for (const payload of pending) {
       const type = String(payload.type || '');
       if (type === 'room:create') {
@@ -260,7 +912,7 @@ class MultiplayerClient {
     weaponId: WeaponId
   ): Promise<void> {
     try {
-      const res = await fetch(`${this.getHttpBaseUrl()}/api/mabar/create`, {
+      const res = await fetch(`${this.getSameOriginHttpUrl()}/api/mabar/create`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ clientId: this.clientId, name, charId, weaponId }),
@@ -268,12 +920,7 @@ class MultiplayerClient {
       const data = (await res.json()) as MultiplayerEvent & { eventSeq?: number };
       if (!res.ok) {
         this.setTransport('error');
-        this.emit({
-          type: 'room:error',
-          message:
-            (data as { message?: string }).message ||
-            'Gagal membuat room Mabar di server.',
-        });
+        this.emit({ type: 'room:error', message: 'Gagal membuat room Mabar.' });
         return;
       }
       if (typeof data.eventSeq === 'number') this.eventSeq = data.eventSeq;
@@ -283,7 +930,7 @@ class MultiplayerClient {
       this.setTransport('error');
       this.emit({
         type: 'room:error',
-        message: `Server Mabar (${this.getConfiguredServerOrigin()}) tidak dapat dijangkau. Cek koneksi internet atau atur Server URL di pengaturan Mabar.`,
+        message: 'Tidak dapat terhubung ke server Mabar. Cek koneksi internet kamu.',
       });
     }
   }
@@ -295,7 +942,7 @@ class MultiplayerClient {
     weaponId: WeaponId
   ): Promise<void> {
     try {
-      const res = await fetch(`${this.getHttpBaseUrl()}/api/mabar/join`, {
+      const res = await fetch(`${this.getSameOriginHttpUrl()}/api/mabar/join`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -322,7 +969,7 @@ class MultiplayerClient {
       this.setTransport('error');
       this.emit({
         type: 'room:error',
-        message: `Server Mabar (${this.getConfiguredServerOrigin()}) tidak dapat dijangkau. Cek koneksi internet atau atur Server URL di pengaturan Mabar.`,
+        message: 'Tidak dapat terhubung ke server Mabar. Cek koneksi internet kamu.',
       });
     }
   }
@@ -330,7 +977,7 @@ class MultiplayerClient {
   private async httpAction(payload: Record<string, unknown>): Promise<void> {
     if (!this.currentRoom) return;
     try {
-      const res = await fetch(`${this.getHttpBaseUrl()}/api/mabar/action`, {
+      const res = await fetch(`${this.getSameOriginHttpUrl()}/api/mabar/action`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -340,16 +987,16 @@ class MultiplayerClient {
         }),
       });
       if (!res.ok) return;
-      const data = (await res.json()) as { room?: RoomSnapshot; eventSeq?: number };
+      const data = (await res.json()) as { room?: RoomSnapshot };
       if (data.room && payload.type === 'player:update') {
         this.handleIncomingEvent({ type: 'room:state', room: data.room });
       }
     } catch {
-      // Ignore transient action errors during fallback
+      // Ignore transient action errors
     }
   }
 
-  public connect(): void {
+  private connectLegacyWs(): void {
     if (this.transport === 'http' && this.currentRoom) return;
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
@@ -361,14 +1008,13 @@ class MultiplayerClient {
 
     let ws: WebSocket;
     try {
-      ws = new WebSocket(this.getWsUrl());
+      ws = new WebSocket(this.getSameOriginWsUrl());
     } catch {
-      this.fallbackQueueToHttp();
+      void this.fallbackQueueToHttp();
       return;
     }
     this.ws = ws;
 
-    // If WebSocket handshake stalls (e.g. proxy drops WS), automatically switch to HTTP relay
     this.wsConnectTimeout = window.setTimeout(() => {
       if (ws.readyState !== WebSocket.OPEN) {
         try {
@@ -379,7 +1025,7 @@ class MultiplayerClient {
         this.ws = null;
         void this.fallbackQueueToHttp();
       }
-    }, 3200);
+    }, 2500);
 
     ws.onopen = () => {
       if (this.wsConnectTimeout !== null) {
@@ -389,16 +1035,12 @@ class MultiplayerClient {
       this.stopPolling();
       this.setTransport('ws');
       this.emit({ type: 'connected', transport: 'ws' });
-
       while (this.queue.length > 0 && ws.readyState === WebSocket.OPEN) {
         const payload = this.queue.shift();
         if (payload) ws.send(JSON.stringify(payload));
       }
-
       this.pingTimer = window.setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'ping' }));
-        }
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }));
       }, 15_000);
     };
 
@@ -408,157 +1050,34 @@ class MultiplayerClient {
         if (raw.type === 'pong') return;
         this.handleIncomingEvent(raw as MultiplayerEvent);
       } catch {
-        // Ignore malformed packets
+        // Ignore
       }
     };
 
     ws.onerror = () => {
-      if (this.wsConnectTimeout !== null) {
-        window.clearTimeout(this.wsConnectTimeout);
-        this.wsConnectTimeout = null;
-      }
-      if (this.ws === ws) {
-        this.ws = null;
-      }
-      if (this.queue.length > 0) {
-        void this.fallbackQueueToHttp();
-      } else if (this.currentRoom && !this.manualLeave) {
-        this.startPolling();
-      } else {
-        this.setTransport('error');
-      }
+      if (this.ws === ws) this.ws = null;
+      if (this.queue.length > 0) void this.fallbackQueueToHttp();
     };
 
     ws.onclose = () => {
-      if (this.wsConnectTimeout !== null) {
-        window.clearTimeout(this.wsConnectTimeout);
-        this.wsConnectTimeout = null;
-      }
-      if (this.pingTimer !== null) {
-        window.clearInterval(this.pingTimer);
-        this.pingTimer = null;
-      }
-      if (this.ws === ws) {
-        this.ws = null;
-      }
-      if (this.manualLeave) return;
-
-      if (this.queue.length > 0) {
+      if (this.ws === ws) this.ws = null;
+      if (!this.manualLeave && this.queue.length > 0) {
         void this.fallbackQueueToHttp();
-        return;
-      }
-
-      if (this.currentRoom) {
-        this.emit({ type: 'disconnected' });
-        // Attempt seamless WS reconnect or HTTP relay fallback if inside a room
-        const roomCode = this.currentRoom.code;
-        const pInfo = this.mySlot === 'P2' ? this.currentRoom.p2 : this.currentRoom.p1;
-        this.reconnectTimer = window.setTimeout(() => {
-          if (this.currentRoom && !this.manualLeave) {
-            this.joinRoom(
-              roomCode,
-              pInfo?.name || 'Fighter',
-              pInfo?.charId || 'viper',
-              pInfo?.weaponId || 'tactical_knife'
-            );
-          }
-        }, 1200);
-      } else if (this.transport !== 'http') {
-        this.setTransport('idle');
       }
     };
   }
 
-  public subscribe(fn: (ev: MultiplayerEvent) => void): () => void {
-    this.listeners.add(fn);
-    return () => {
-      this.listeners.delete(fn);
-    };
-  }
-
-  private emit(ev: MultiplayerEvent): void {
-    for (const fn of this.listeners) fn(ev);
-  }
-
-  private send(payload: Record<string, unknown>): void {
+  private sendLegacy(payload: Record<string, unknown>): void {
     if (this.transport === 'http' && this.currentRoom) {
       void this.httpAction(payload);
       return;
     }
-    this.connect();
+    this.connectLegacyWs();
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(payload));
     } else {
       this.queue.push(payload);
     }
-  }
-
-  public createRoom(name: string, charId: CharacterId, weaponId: WeaponId): void {
-    this.stopPolling();
-    this.send({ type: 'room:create', clientId: this.clientId, name, charId, weaponId });
-  }
-
-  public joinRoom(code: string, name: string, charId: CharacterId, weaponId: WeaponId): void {
-    this.stopPolling();
-    this.send({
-      type: 'room:join',
-      code: code.trim().toUpperCase(),
-      clientId: this.clientId,
-      name,
-      charId,
-      weaponId,
-    });
-  }
-
-  public updatePlayer(charId: CharacterId, weaponId: WeaponId, name?: string): void {
-    if (!this.currentRoom) return;
-    this.send({ type: 'player:update', charId, weaponId, name });
-  }
-
-  public startMatch(): void {
-    this.send({ type: 'match:start' });
-  }
-
-  public requestRematch(): void {
-    this.send({ type: 'match:rematch' });
-  }
-
-  public endMatch(): void {
-    if (!this.currentRoom) return;
-    this.send({ type: 'match:ended' });
-  }
-
-  public switchWeapon(weaponId: WeaponId): void {
-    this.send({ type: 'weapon:switch', weaponId });
-  }
-
-  public syncAim(angleDeg: number, powerPct: number, pulling: boolean): void {
-    this.send({ type: 'aim:sync', angleDeg, powerPct, pulling });
-  }
-
-  public fireShot(angleDeg: number, powerPct: number, weaponId: WeaponId): void {
-    this.send({ type: 'shot:fire', angleDeg, powerPct, weaponId });
-  }
-
-  public leaveRoom(): void {
-    this.manualLeave = true;
-    if (this.currentRoom) {
-      if (this.transport === 'http') {
-        void this.httpAction({ type: 'room:leave' });
-      } else if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        this.ws.send(JSON.stringify({ type: 'room:leave' }));
-      }
-    }
-    this.clearTimers();
-    this.stopPolling();
-    this.queue = [];
-    this.currentRoom = null;
-    this.mySlot = null;
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
-    }
-    this.setTransport('idle');
   }
 }
 
