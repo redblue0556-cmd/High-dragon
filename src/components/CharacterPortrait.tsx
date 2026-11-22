@@ -19,35 +19,61 @@ export function CharacterPortrait({ charId, className = 'h-16 w-16' }: Character
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const w = 140;
-    const h = 140;
+    const w = 240;
+    const h = 240;
     canvas.width = w;
     canvas.height = h;
     ctx.clearRect(0, 0, w, h);
 
-    const bg = ctx.createRadialGradient(w * 0.5, h * 0.45, 6, w * 0.5, h * 0.5, w * 0.65);
-    bg.addColorStop(0, `${def.accentHex}55`);
-    bg.addColorStop(1, '#090b10');
+    // Dramatic dark studio backdrop with character elemental rim glow
+    const bg = ctx.createRadialGradient(w * 0.5, h * 0.42, 8, w * 0.5, h * 0.5, w * 0.72);
+    bg.addColorStop(0, `${def.accentHex}66`);
+    bg.addColorStop(0.55, `${def.secondaryHex}22`);
+    bg.addColorStop(1, '#080a10');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
+    // Subtle atmospheric diagonal rim light shaft
     ctx.save();
-    ctx.translate(w * 0.48, h * 1.48);
-    ctx.scale(1.68, 1.68);
+    ctx.globalCompositeOperation = 'lighter';
+    const shaft = ctx.createLinearGradient(0, 0, w, h);
+    shaft.addColorStop(0, `${def.accentHex}30`);
+    shaft.addColorStop(0.5, 'rgba(255,255,255,0.03)');
+    shaft.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = shaft;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(w * 0.65, 0);
+    ctx.lineTo(w, h * 0.65);
+    ctx.lineTo(0, h * 0.35);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(w * 0.48, h * 1.46);
+    ctx.scale(2.82, 2.82);
     drawCharacterRig(ctx, charId, {
       x: 0,
       y: 0,
       facing: 1,
-      aimAngleRad: 0.25,
+      aimAngleRad: 0.28,
       aimPull: 0,
       throwSwing: 0,
       hitFlash: 0,
       flourishTimer: 0,
-      time: 0.4,
+      time: 0.45,
       weaponId: def.signatureWeaponId,
       hpRatio: 1,
     });
     ctx.restore();
+
+    // Crisp bottom contrast vignette
+    const vig = ctx.createLinearGradient(0, h * 0.65, 0, h);
+    vig.addColorStop(0, 'rgba(8, 10, 16, 0)');
+    vig.addColorStop(1, 'rgba(8, 10, 16, 0.72)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, w, h);
   }, [charId, def]);
 
   if (def.portraitUrl) {
@@ -65,7 +91,7 @@ export function CharacterPortrait({ charId, className = 'h-16 w-16' }: Character
     <canvas
       ref={canvasRef}
       aria-label={def.codeName}
-      className={`bg-[#090b10] object-cover ${className}`}
+      className={`bg-[#080a10] object-cover ${className}`}
     />
   );
 }

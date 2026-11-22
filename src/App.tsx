@@ -23,7 +23,7 @@ import { requestLandscapeFullscreen, RotatePrompt } from './components/RotatePro
 import { gameAudio } from './game/audio';
 import { BattleConfig } from './game/battleEngine';
 import { CHARACTER_LIST, CHARACTERS, DAILY_MISSIONS, WEAPONS } from './game/catalog';
-import { multiplayerClient } from './game/multiplayer';
+import { multiplayerClient, TransportMode } from './game/multiplayer';
 import { applyBattleSummaryToProfile, loadProfile, saveProfile } from './game/storage';
 import {
   AiDifficulty,
@@ -50,6 +50,8 @@ export default function App() {
   const [mabarRoom, setMabarRoom] = useState<RoomSnapshot | null>(null);
   const [mabarSlot, setMabarSlot] = useState<'P1' | 'P2' | null>(null);
   const [mabarError, setMabarError] = useState<string | null>(null);
+  const [mabarBusy, setMabarBusy] = useState(false);
+  const [mabarTransport, setMabarTransport] = useState<TransportMode>('idle');
 
   const profileRef = useRef(profile);
   profileRef.current = profile;
@@ -61,19 +63,25 @@ export default function App() {
   // Global Mabar WebSocket event listener + ?room=CODE invite link auto-join
   useEffect(() => {
     const unsubscribe = multiplayerClient.subscribe((ev) => {
-      if (ev.type === 'room:joined') {
+      if (ev.type === 'transport:status') {
+        setMabarTransport(ev.status);
+      } else if (ev.type === 'room:joined') {
         setMabarRoom(ev.room);
         setMabarSlot(ev.slot);
         setMabarError(null);
+        setMabarBusy(false);
         setBattleMode('ONLINE_MABAR');
       } else if (ev.type === 'room:state') {
         setMabarRoom(ev.room);
         setMabarError(null);
+        setMabarBusy(false);
       } else if (ev.type === 'room:error') {
         setMabarError(ev.message);
+        setMabarBusy(false);
       } else if (ev.type === 'match:started') {
         setMabarRoom(ev.room);
         setMabarError(null);
+        setMabarBusy(false);
         setBattleMode('ONLINE_MABAR');
         setDrawer('NONE');
         requestLandscapeFullscreen();
@@ -89,6 +97,7 @@ export default function App() {
       const code = roomParam.trim().toUpperCase();
       setBattleMode('ONLINE_MABAR');
       setDrawer('MABAR');
+      setMabarBusy(true);
       multiplayerClient.joinRoom(
         code,
         profileRef.current.playerName || 'Challenger',
@@ -546,6 +555,8 @@ export default function App() {
             mabarRoom={mabarRoom}
             mabarSlot={mabarSlot}
             mabarError={mabarError}
+            mabarBusy={mabarBusy}
+            mabarTransport={mabarTransport}
             onClose={() => setDrawer('NONE')}
             onSelectCharacter={(id) =>
               setProfile((p) => ({ ...p, selectedCharacterId: id }))
@@ -632,6 +643,7 @@ export default function App() {
             }}
             onCreateMabarRoom={(playerName) => {
               setMabarError(null);
+              setMabarBusy(true);
               const trimmed = playerName.trim().slice(0, 20) || 'Commander';
               setProfile((p) => ({ ...p, playerName: trimmed }));
               multiplayerClient.createRoom(
@@ -642,6 +654,7 @@ export default function App() {
             }}
             onJoinMabarRoom={(code, playerName) => {
               setMabarError(null);
+              setMabarBusy(true);
               const trimmed = playerName.trim().slice(0, 20) || 'Challenger';
               setProfile((p) => ({ ...p, playerName: trimmed }));
               multiplayerClient.joinRoom(
@@ -662,6 +675,7 @@ export default function App() {
               setMabarRoom(null);
               setMabarSlot(null);
               setMabarError(null);
+              setMabarBusy(false);
             }}
           />
         </>
@@ -685,7 +699,12 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onCompleteSummary={handleMatchComplete}
           onRestart={handleBattleRestart}
-          onExitToLobby={() => setScreen('LOBBY')}
+          onExitToLobby={() => {
+            if (battleMode === 'ONLINE_MABAR') {
+              multiplayerClient.endMatch();
+            }
+            setScreen('LOBBY');
+          }}
         />
       )}
 

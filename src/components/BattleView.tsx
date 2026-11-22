@@ -258,6 +258,10 @@ export function BattleView({
                 ·
               </span>
               {turnLabel}
+              <span className="mx-1 hidden sm:inline" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-mono-num hidden text-slate-300 sm:inline">47m</span>
             </span>
 
             <div className="flex items-center gap-1.5 text-xs font-bold text-slate-100 sm:mt-0.5 sm:gap-2 sm:text-sm">
@@ -401,18 +405,68 @@ export function BattleView({
           </div>
 
           {hud.aimPreview.active && (
-            <div className="rounded-lg border border-slate-700/80 bg-[#0d1018]/90 px-3 py-1.5 text-xs text-slate-200 sm:px-4 sm:py-2">
-              Angle{' '}
-              <span className="font-mono-num font-bold text-amber-400">
-                {hud.aimPreview.angleDeg}°
+            <div className="pointer-events-auto flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#0d1018]/92 px-2 py-1 text-xs text-slate-200 sm:gap-2.5 sm:px-3 sm:py-1.5">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.nudgeAim(-2, 0)}
+                  aria-label="Decrease angle"
+                  className="flex h-7 w-7 items-center justify-center rounded border border-slate-700 bg-slate-900 font-bold text-slate-200 hover:border-amber-400"
+                >
+                  -
+                </button>
+                <span className="px-1 whitespace-nowrap">
+                  <span className="hidden sm:inline">Angle </span>
+                  <span className="font-mono-num font-bold text-amber-400">
+                    {hud.aimPreview.angleDeg}°
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.nudgeAim(2, 0)}
+                  aria-label="Increase angle"
+                  className="flex h-7 w-7 items-center justify-center rounded border border-slate-700 bg-slate-900 font-bold text-slate-200 hover:border-amber-400"
+                >
+                  +
+                </button>
+              </div>
+
+              <span className="text-slate-700" aria-hidden="true">
+                |
               </span>
-              <span className="mx-1.5 text-slate-600" aria-hidden="true">
-                ·
-              </span>
-              Power{' '}
-              <span className="font-mono-num font-bold text-sky-400">
-                {hud.aimPreview.powerPct}%
-              </span>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.nudgeAim(0, -3)}
+                  aria-label="Decrease power"
+                  className="flex h-7 w-7 items-center justify-center rounded border border-slate-700 bg-slate-900 font-bold text-slate-200 hover:border-sky-400"
+                >
+                  -
+                </button>
+                <span className="px-1 whitespace-nowrap">
+                  <span className="hidden sm:inline">Pwr </span>
+                  <span className="font-mono-num font-bold text-sky-400">
+                    {hud.aimPreview.powerPct}%
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.nudgeAim(0, 3)}
+                  aria-label="Increase power"
+                  className="flex h-7 w-7 items-center justify-center rounded border border-slate-700 bg-slate-900 font-bold text-slate-200 hover:border-sky-400"
+                >
+                  +
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => engineRef.current?.triggerManualFire()}
+                className="ml-1 whitespace-nowrap rounded-md bg-gradient-to-r from-red-600 to-amber-500 px-3 py-1.5 font-display text-xs font-extrabold tracking-wider text-white hover:brightness-110"
+              >
+                FIRE
+              </button>
             </div>
           )}
 
@@ -422,10 +476,10 @@ export function BattleView({
             </p>
           ) : (
             <>
-              <p className="hidden text-xs text-slate-400 lg:block">
+              <p className="hidden text-xs text-slate-400 xl:block">
                 Drag to Aim &amp; Throw · W/S Angle · A/D Power · Space Fire · Esc Pause
               </p>
-              <p className="text-[11px] text-slate-300 lg:hidden">
+              <p className="text-[11px] text-slate-300 xl:hidden">
                 Drag &amp; release to throw
               </p>
             </>
@@ -505,13 +559,18 @@ export function BattleView({
               <div>
                 <p className="text-xs text-slate-400">Headshots</p>
                 <p className="font-mono-num text-lg font-bold text-amber-400">
-                  {summary.p1Headshots}
+                  {config.mode === 'ONLINE_MABAR' && localSlot === 'P2'
+                    ? (summary.p2Headshots ?? 0)
+                    : summary.p1Headshots}
                 </p>
               </div>
               <div>
                 <p className="text-xs text-slate-400">Longest Hit</p>
                 <p className="font-mono-num text-lg font-bold text-sky-400">
-                  {summary.maxDistanceMeters}m
+                  {config.mode === 'ONLINE_MABAR' && localSlot === 'P2'
+                    ? (summary.p2MaxDistanceMeters ?? 0)
+                    : summary.maxDistanceMeters}
+                  m
                 </p>
               </div>
               <div>

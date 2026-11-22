@@ -16,6 +16,7 @@ export interface CharacterRenderPose {
   dotType?: 'poison' | 'burn' | null;
   killerAura?: number; // 0..1 intense executioner aura when scoring a kill
   burning?: boolean; // engulfed in dragonfire during finisher
+  windSpeed?: number; // arena wind m/s for dynamic cloth sway
 }
 
 export interface RagdollLimb {
@@ -623,9 +624,11 @@ export function drawCharacterRig(
     ctx.restore();
   }
 
-  // Cloaks / Wings / Ribbons behind body with depth folds
+  const windSway = (pose.windSpeed ?? 0) * 1.6 * pose.facing;
+
+  // Cloaks / Wings / Ribbons behind body with depth folds & wind physics
   if (vis.cloakStyle !== 'none') {
-    const sway = Math.sin(time * 4.5) * 6 - aimPull * 12;
+    const sway = Math.sin(time * 4.5) * 6 - aimPull * 12 + windSway;
     ctx.save();
     if (vis.cloakStyle === 'wings' || vis.cloakStyle === 'void_wings') {
       const isVoid = vis.cloakStyle === 'void_wings';
@@ -764,6 +767,15 @@ export function drawCharacterRig(
   ctx.lineWidth = 2;
   ctx.stroke();
 
+  // Warm volcanic rim highlight along lower-right armor contour
+  ctx.strokeStyle = 'rgba(251, 146, 60, 0.38)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(-12 * bulk, 1);
+  ctx.lineTo(12 * bulk, 1);
+  ctx.lineTo(15.2 * bulk, -38);
+  ctx.stroke();
+
   // Chestplate / Tactical Harness + Belt + Glowing Core Emblem
   ctx.fillStyle = vis.secondary;
   ctx.beginPath();
@@ -869,6 +881,20 @@ export function drawCharacterRig(
       ctx.fillStyle = i % 2 === 0 ? 'rgba(249, 115, 22, 0.82)' : 'rgba(254, 240, 138, 0.8)';
       ctx.beginPath();
       ctx.arc(fx, fy, 11 + Math.sin(time * 12 + i) * 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Low-HP battle damage sparks/smoke (< 35% HP)
+  if (pose.hpRatio > 0 && pose.hpRatio < 0.35 && !pose.burning) {
+    ctx.save();
+    for (let i = 0; i < 3; i++) {
+      const sy = -22 - ((time * 48 + i * 26) % 64);
+      const sx = Math.sin(time * 7 + i * 2.1) * 11;
+      ctx.fillStyle = i === 0 ? 'rgba(251, 146, 60, 0.75)' : 'rgba(148, 163, 184, 0.35)';
+      ctx.beginPath();
+      ctx.arc(sx, sy, i === 0 ? 2.4 : 5, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -1442,6 +1468,16 @@ function drawDragonAnatomy(
     ctx.lineTo(tip4X, tip4Y);
     ctx.stroke();
 
+    // Wing membrane structural veins
+    ctx.strokeStyle = 'rgba(251, 146, 60, 0.32)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(wristX * 0.65, wristY * 0.65);
+    ctx.quadraticCurveTo(-132, -32 + tipFlap * 0.6, (tip1X + tip2X) * 0.5, (tip1Y + tip2Y) * 0.5);
+    ctx.moveTo(wristX * 0.5, wristY * 0.5);
+    ctx.quadraticCurveTo(-92, 2 + shoulderFlap * 0.3, (tip2X + tip3X) * 0.5, (tip2Y + tip3Y) * 0.5);
+    ctx.stroke();
+
     // Wing thumb claw
     ctx.fillStyle = '#fef08a';
     ctx.beginPath();
@@ -1686,26 +1722,51 @@ export function drawRagdollLimbs(
     ctx.save();
     ctx.translate(limb.x, limb.y);
     ctx.rotate(limb.angle);
-    ctx.fillStyle = limb.id === 'head' ? vis.accent : vis.primary;
-    ctx.strokeStyle = burning ? '#f97316' : '#090d14';
-    ctx.lineWidth = burning ? 2.8 : 2;
 
     if (limb.id === 'head') {
+      const hg = ctx.createRadialGradient(-3, -3, 2, 0, 0, 13);
+      hg.addColorStop(0, vis.trim);
+      hg.addColorStop(0.55, vis.primary);
+      hg.addColorStop(1, '#090d14');
+      ctx.fillStyle = hg;
       ctx.beginPath();
-      ctx.arc(0, 0, 12, 0, Math.PI * 2);
+      ctx.arc(0, 0, 12.5, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = burning ? '#f97316' : '#090d14';
+      ctx.lineWidth = burning ? 2.6 : 1.8;
       ctx.stroke();
+
+      // Visor / glowing eye slit
+      ctx.fillStyle = vis.accent;
+      ctx.fillRect(2, -3, 7, 2.8);
     } else {
+      const lg = ctx.createLinearGradient(-limb.width / 2, -limb.length / 2, limb.width / 2, limb.length / 2);
+      lg.addColorStop(0, vis.secondary);
+      lg.addColorStop(0.55, vis.primary);
+      lg.addColorStop(1, '#090d14');
+      ctx.fillStyle = lg;
+      ctx.strokeStyle = burning ? '#f97316' : vis.trim;
+      ctx.lineWidth = burning ? 2.4 : 1.3;
       ctx.beginPath();
       ctx.roundRect(-limb.width / 2, -limb.length / 2, limb.width, limb.length, 4);
       ctx.fill();
       ctx.stroke();
+
+      if (limb.id === 'torso') {
+        ctx.fillStyle = vis.accent;
+        ctx.beginPath();
+        ctx.arc(0, -4, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     if (burning) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = Math.sin(time * 22 + limb.x) > 0 ? 'rgba(251, 146, 60, 0.78)' : 'rgba(254, 240, 138, 0.78)';
+      ctx.fillStyle =
+        Math.sin(time * 22 + limb.x) > 0
+          ? 'rgba(251, 146, 60, 0.78)'
+          : 'rgba(254, 240, 138, 0.78)';
       ctx.beginPath();
       ctx.arc(0, -6, 9, 0, Math.PI * 2);
       ctx.fill();

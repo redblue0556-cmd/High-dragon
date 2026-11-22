@@ -165,10 +165,12 @@ export interface BattleSummary {
   p1DamageDealt: number;
   p2DamageDealt: number;
   p1Headshots: number;
+  p2Headshots?: number;
   p1ShotsHit: number;
   p1ShotsFired: number;
   destructiblesBroken: number;
   maxDistanceMeters: number;
+  p2MaxDistanceMeters?: number;
   earnedGold: number;
   earnedGems: number;
 }

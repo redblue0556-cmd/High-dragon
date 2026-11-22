@@ -94,6 +94,29 @@ interface FloatingText {
   maxLife: number;
 }
 
+interface ShockwaveRing {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+interface LightningArc {
+  points: { x: number; y: number }[];
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+interface ScorchMark {
+  x: number;
+  y: number;
+  radius: number;
+}
+
 export interface BattleConfig {
   mode: BattleMode;
   aiDifficulty: AiDifficulty;
@@ -149,12 +172,18 @@ export class BattleEngine {
   private p1!: FighterState;
   private p2!: FighterState;
   private projectile: ProjectileState | null = null;
+  private subBomblets: ProjectileState[] = [];
   private stuckWeapons: StuckWeapon[] = [];
   private destructibles: DestructibleProp[] = [];
   private particles: Particle[] = [];
   private floatingTexts: FloatingText[] = [];
+  private shockwaves: ShockwaveRing[] = [];
+  private lightningArcs: LightningArc[] = [];
+  private scorchMarks: ScorchMark[] = [];
   private ambientEmbers: { x: number; y: number; vx: number; vy: number; r: number; a: number }[] = [];
   private dragonFlyX = -200;
+  private bridgeSway = 0;
+  private bridgeSwayVel = 0;
 
   // Camera State
   private camX = 320;
@@ -183,10 +212,14 @@ export class BattleEngine {
     p1DamageDealt: 0,
     p2DamageDealt: 0,
     p1Headshots: 0,
+    p2Headshots: 0,
     p1ShotsHit: 0,
+    p2ShotsHit: 0,
     p1ShotsFired: 0,
+    p2ShotsFired: 0,
     destructiblesBroken: 0,
     maxDistanceMeters: 0,
+    p2MaxDistanceMeters: 0,
   };
   private summaryDispatched = false;
 
@@ -317,7 +350,7 @@ export class BattleEngine {
     if (x < 540) return 592;
     if (x > 1660) return 592;
     const t = (x - 540) / (1660 - 540);
-    const sag = Math.sin(t * Math.PI) * 34;
+    const sag = Math.sin(t * Math.PI) * (34 + this.bridgeSway);
     return 596 + sag;
   }
 
@@ -402,6 +435,22 @@ export class BattleEngine {
     this.pendingServerWind = wind;
   }
 
+  public nudgeAim(deltaAngle: number, deltaPower: number): void {
+    if (this.isPaused || !this.canLocalControl()) return;
+    this.aimAngleDeg = Math.round(Math.max(4, Math.min(82, this.aimAngleDeg + deltaAngle)));
+    this.aimPowerPct = Math.round(Math.max(15, Math.min(100, this.aimPowerPct + deltaPower)));
+    gameAudio.playAimTensionTick(this.aimPowerPct);
+    if (this.config.mode === 'ONLINE_MABAR') {
+      this.config.onLocalAimSync?.(this.aimAngleDeg, this.aimPowerPct, false);
+    }
+    this.emitHud();
+  }
+
+  public triggerManualFire(): void {
+    if (this.isPaused || !this.canLocalControl()) return;
+    this.fireProjectile(this.turn, this.aimAngleDeg, this.aimPowerPct);
+  }
+
   private handlePointerDown = (e: PointerEvent) => {
     if (this.isPaused || !this.canLocalControl()) return;
     const rect = this.canvas.getBoundingClientRect();
@@ -428,8 +477,13 @@ export class BattleEngine {
       const dirX = dx * active.facing;
       const clampedX = Math.max(8, dirX);
       const rawAngle = (Math.atan2(-dy, clampedX) * 180) / Math.PI;
-      this.aimAngleDeg = Math.round(Math.max(4, Math.min(82, rawAngle)));
-      this.aimPowerPct = Math.round(Math.max(15, Math.min(100, (dist / maxDragDist) * 100)));
+      const nextAngle = Math.round(Math.max(4, Math.min(82, rawAngle)));
+      const nextPower = Math.round(Math.max(15, Math.min(100, (dist / maxDragDist) * 100)));
+      if (nextAngle !== this.aimAngleDeg || nextPower !== this.aimPowerPct) {
+        gameAudio.playAimTensionTick(nextPower);
+      }
+      this.aimAngleDeg = nextAngle;
+      this.aimPowerPct = nextPower;
       if (this.config.mode === 'ONLINE_MABAR') {
         const now = performance.now();
         if (now - this.lastAimSyncSent > 80) {
@@ -536,6 +590,8 @@ export class BattleEngine {
     shooter.lastShot = { angleDeg: Math.round(angleDeg), powerPct: Math.round(powerPct) };
     if (shooterId === 'P1') {
       this.stats.p1ShotsFired += 1;
+    } else {
+      this.stats.p2ShotsFired += 1;
     }
 
     this.phase = 'PROJECTILE';
@@ -674,15 +730,28 @@ export class BattleEngine {
     if (this.phase === 'PROJECTILE' && this.projectile?.active) {
       this.updateProjectile(dt);
     }
+    this.updateSubBomblets(dt);
 
     if (this.phase === 'EFFECT_WAIT') {
       this.phaseTimer -= rawDt;
-      if (this.phaseTimer <= 0) {
+      if (this.phaseTimer <= 0 && this.subBomblets.length === 0) {
         this.advanceTurn();
       }
     }
 
+    // Spring-damper physics for suspension bridge sway
+    const springAccel = -this.bridgeSway * 52 - this.bridgeSwayVel * 5.2;
+    this.bridgeSwayVel += springAccel * dt;
+    this.bridgeSway += this.bridgeSwayVel * dt;
+
+    // Keep bridge props/crate anchored cleanly to bridge sway
+    for (const prop of this.destructibles) {
+      prop.y = this.getGroundYAt(prop.x);
+    }
+
     this.updateParticles(dt);
+    this.updateShockwaves(dt);
+    this.updateLightningArcs(dt);
     this.updateFloatingTexts(dt);
 
     this.dragonFlyX += dt * 48;
@@ -762,6 +831,19 @@ export class BattleEngine {
           '#94a3b8',
           1.0
         );
+        return;
+      }
+
+      // Magma chasm plunge detection (between basalt cliffs)
+      if (p.x >= 542 && p.x <= 1658 && p.y >= 842) {
+        p.active = false;
+        gameAudio.playMagmaSplash();
+        this.spawnBurst(p.x, 842, '#f97316', 22, 'ember');
+        this.spawnBurst(p.x, 842, '#fef08a', 10, 'spark');
+        this.spawnShockwave(p.x, 842, 65, '#fb923c');
+        this.phase = 'EFFECT_WAIT';
+        this.phaseTimer = 0.55;
+        this.spawnFloatingText(p.x, 790, 'LAVA SPLASH', '#fb923c', 0.95);
         return;
       }
 
@@ -866,15 +948,24 @@ export class BattleEngine {
       this.stats.maxDistanceMeters = Math.max(this.stats.maxDistanceMeters, distMeters);
     } else {
       this.stats.p2DamageDealt += totalDamage;
+      this.stats.p2ShotsHit += 1;
+      if (isHeadshot) this.stats.p2Headshots += 1;
+      this.stats.p2MaxDistanceMeters = Math.max(this.stats.p2MaxDistanceMeters, distMeters);
     }
 
     this.hitstopTimer = isHeadshot ? 0.055 : 0.035;
     this.shakeIntensity = weapon.blastRadius > 0 ? 18 : isHeadshot ? 13 : 8;
 
+    this.triggerElementalImpactFx(p.weaponId, p.x, p.y, weapon.blastRadius, weapon.coreColor);
+
     if (weapon.blastRadius > 0) {
       gameAudio.playExplosion();
       this.spawnBurst(p.x, p.y, weapon.coreColor, 28, 'spark');
       this.spawnBurst(p.x, p.y, '#475569', 12, 'smoke');
+      this.spawnShockwave(p.x, p.y, weapon.blastRadius * 1.15, weapon.coreColor);
+      if (p.weaponId === 'cluster_bomb') {
+        this.spawnClusterBomblets(p);
+      }
     } else {
       gameAudio.playBodyHit(isHeadshot);
       this.spawnBurst(p.x, p.y, isHeadshot ? '#fbbf24' : '#ef4444', 18, 'spark');
@@ -947,11 +1038,26 @@ export class BattleEngine {
       this.shakeIntensity = 15;
       this.spawnBurst(p.x, groundY, weapon.coreColor, 26, 'spark');
       this.spawnBurst(p.x, groundY, '#64748b', 10, 'smoke');
+      this.spawnShockwave(p.x, groundY, weapon.blastRadius * 1.1, weapon.coreColor);
+      this.triggerElementalImpactFx(p.weaponId, p.x, groundY, weapon.blastRadius, weapon.coreColor);
+      if (p.x < 540 || p.x > 1660) {
+        this.scorchMarks.push({ x: p.x, y: groundY, radius: Math.min(48, weapon.blastRadius * 0.42) });
+        if (this.scorchMarks.length > 18) this.scorchMarks.shift();
+      } else {
+        this.bridgeSwayVel += 120;
+      }
+      if (p.weaponId === 'cluster_bomb') {
+        this.spawnClusterBomblets(p);
+      }
       this.applySplashDamage(p.x, groundY, weapon.blastRadius, weapon.damage * 0.75, p.owner);
     } else {
       gameAudio.playStoneImpact(false);
       this.shakeIntensity = 5;
       this.spawnBurst(p.x, groundY, '#94a3b8', 10, 'debris');
+      this.triggerElementalImpactFx(p.weaponId, p.x, groundY, 0, weapon.coreColor);
+      if (p.x >= 540 && p.x <= 1660) {
+        this.bridgeSwayVel += 45;
+      }
       this.stuckWeapons.push({
         weaponId: p.weaponId,
         x: p.x,
@@ -1075,6 +1181,12 @@ export class BattleEngine {
           limb.vx *= 0.72;
           limb.angVel *= 0.65;
         }
+      } else if (limb.y > 838 && limb.y < 855 && limb.vy > 80) {
+        // Ragdoll limb splashes into molten lava river
+        limb.vy *= 0.35;
+        limb.vx *= 0.6;
+        this.spawnBurst(limb.x, 842, '#f97316', 8, 'ember');
+        gameAudio.playMagmaSplash();
       }
     }
   }
@@ -1157,15 +1269,142 @@ export class BattleEngine {
     }
   }
 
+  private triggerElementalImpactFx(
+    weaponId: WeaponId,
+    x: number,
+    y: number,
+    blastRadius: number,
+    coreColor: string
+  ): void {
+    if (weaponId === 'tesla_coil' || weaponId === 'lightning_trident') {
+      gameAudio.playElectricZap();
+      for (let i = 0; i < 4; i++) {
+        const pts: { x: number; y: number }[] = [{ x, y }];
+        let cx = x;
+        let cy = y;
+        const angle = (Math.PI * 2 * i) / 4 + (Math.random() - 0.5) * 0.8;
+        for (let s = 1; s <= 4; s++) {
+          cx += Math.cos(angle) * 24 + (Math.random() - 0.5) * 22;
+          cy += Math.sin(angle) * 24 + (Math.random() - 0.5) * 22;
+          pts.push({ x: cx, y: cy });
+        }
+        this.lightningArcs.push({
+          points: pts,
+          color: '#fef08a',
+          life: 0.32,
+          maxLife: 0.32,
+        });
+      }
+    } else if (
+      weaponId === 'cryo_cannon' ||
+      weaponId === 'frost_lance' ||
+      weaponId === 'frost_katana'
+    ) {
+      gameAudio.playIceShatter();
+      this.spawnBurst(x, y, '#a5f3fc', 18, 'debris');
+      this.spawnShockwave(x, y, Math.max(55, blastRadius), '#22d3ee');
+    } else if (weaponId === 'void_orb' || weaponId === 'hellfire_skull') {
+      this.spawnShockwave(x, y, Math.max(70, blastRadius * 1.25), '#d946ef');
+      this.spawnBurst(x, y, coreColor, 18, 'ember');
+    }
+  }
+
+  private spawnClusterBomblets(parent: ProjectileState): void {
+    const offsets = [-180, 0, 180];
+    for (const vxOffset of offsets) {
+      this.subBomblets.push({
+        owner: parent.owner,
+        weaponId: 'plasma_grenade',
+        x: parent.x,
+        y: parent.y - 10,
+        vx: vxOffset + (Math.random() - 0.5) * 70,
+        vy: -280 - Math.random() * 140,
+        angle: 0,
+        bouncesLeft: 0,
+        trail: [],
+        launchX: parent.launchX,
+        active: true,
+      });
+    }
+  }
+
+  private updateSubBomblets(dt: number): void {
+    for (let i = this.subBomblets.length - 1; i >= 0; i--) {
+      const b = this.subBomblets[i];
+      if (!b.active) {
+        this.subBomblets.splice(i, 1);
+        continue;
+      }
+      b.vy += GRAVITY * dt;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.angle += 9 * dt;
+      b.trail.push({ x: b.x, y: b.y, alpha: 0.85 });
+      if (b.trail.length > 10) b.trail.shift();
+
+      const gy = this.getGroundYAt(b.x);
+      const target = b.owner === 'P1' ? this.p2 : this.p1;
+      const hitTarget = this.checkFighterHit(b.x, b.y, target);
+
+      if (hitTarget || b.y >= gy || b.y > WORLD_HEIGHT + 40) {
+        b.active = false;
+        if (b.y <= WORLD_HEIGHT) {
+          const ex = b.x;
+          const ey = hitTarget ? b.y : gy;
+          gameAudio.playExplosion();
+          this.spawnBurst(ex, ey, '#fb923c', 14, 'spark');
+          this.spawnShockwave(ex, ey, 65, '#f97316');
+          this.applySplashDamage(ex, ey, 65, 16, b.owner);
+        }
+        this.subBomblets.splice(i, 1);
+      }
+    }
+  }
+
+  private spawnShockwave(x: number, y: number, maxRadius: number, color: string): void {
+    this.shockwaves.push({
+      x,
+      y,
+      radius: 10,
+      maxRadius,
+      color,
+      life: 0.36,
+      maxLife: 0.36,
+    });
+  }
+
+  private updateShockwaves(dt: number): void {
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i];
+      sw.life -= dt;
+      if (sw.life <= 0) {
+        this.shockwaves.splice(i, 1);
+        continue;
+      }
+      const p = 1 - sw.life / sw.maxLife;
+      sw.radius = 10 + (sw.maxRadius - 10) * (1 - Math.pow(1 - p, 2));
+    }
+  }
+
+  private updateLightningArcs(dt: number): void {
+    for (let i = this.lightningArcs.length - 1; i >= 0; i--) {
+      this.lightningArcs[i].life -= dt;
+      if (this.lightningArcs[i].life <= 0) {
+        this.lightningArcs.splice(i, 1);
+      }
+    }
+  }
+
   private dispatchMatchSummary(): void {
     if (this.summaryDispatched) return;
     this.summaryDispatched = true;
     const winner: 'P1' | 'P2' = this.p2.hp <= 0 ? 'P1' : 'P2';
     const mySlot = this.config.mode === 'ONLINE_MABAR' ? (this.config.localSlot ?? 'P1') : 'P1';
     const isWin = winner === mySlot;
+    const myHeadshots = mySlot === 'P2' ? this.stats.p2Headshots : this.stats.p1Headshots;
     const earnedGold =
-      (isWin ? 140 : 45) + this.stats.p1Headshots * 25 + this.stats.destructiblesBroken * 15;
-    const earnedGems = isWin ? 4 + (this.stats.p1Headshots > 0 ? 2 : 0) : 1;
+      (isWin ? 140 : 45) + myHeadshots * 25 + this.stats.destructiblesBroken * 15;
+    const earnedGems = isWin ? 4 + (myHeadshots > 0 ? 2 : 0) : 1;
 
     this.onMatchComplete({
       winner,
@@ -1175,10 +1414,12 @@ export class BattleEngine {
       p1DamageDealt: this.stats.p1DamageDealt,
       p2DamageDealt: this.stats.p2DamageDealt,
       p1Headshots: this.stats.p1Headshots,
+      p2Headshots: this.stats.p2Headshots,
       p1ShotsHit: this.stats.p1ShotsHit,
       p1ShotsFired: this.stats.p1ShotsFired,
       destructiblesBroken: this.stats.destructiblesBroken,
       maxDistanceMeters: this.stats.maxDistanceMeters,
+      p2MaxDistanceMeters: this.stats.p2MaxDistanceMeters,
       earnedGold,
       earnedGems,
     });
@@ -1306,6 +1547,7 @@ export class BattleEngine {
           hpRatio: f.hp / f.maxHp,
           dotType: f.dot ? f.dot.type : null,
           killerAura: isKiller ? 1 : 0,
+          windSpeed: this.wind,
         });
       }
     }
@@ -1336,6 +1578,39 @@ export class BattleEngine {
 
     if (this.projectile?.active) {
       this.drawProjectile(ctx, this.projectile);
+    }
+
+    for (const sub of this.subBomblets) {
+      if (sub.active) {
+        this.drawProjectile(ctx, sub);
+      }
+    }
+
+    for (const sw of this.shockwaves) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = Math.max(0, (sw.life / sw.maxLife) * 0.75);
+      ctx.strokeStyle = sw.color;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const arc of this.lightningArcs) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = Math.max(0, arc.life / arc.maxLife);
+      ctx.strokeStyle = arc.color;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      arc.points.forEach((pt, idx) => {
+        if (idx === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
+      ctx.stroke();
+      ctx.restore();
     }
 
     for (const pt of this.particles) {
@@ -1419,6 +1694,24 @@ export class BattleEngine {
   private drawArenaTerrain(ctx: CanvasRenderingContext2D): void {
     const t = this.worldTime;
 
+    // Distant jagged volcanic caldera ridge silhouette for atmospheric depth
+    ctx.save();
+    ctx.fillStyle = 'rgba(13, 15, 22, 0.72)';
+    ctx.beginPath();
+    ctx.moveTo(-200, 620);
+    ctx.lineTo(120, 410);
+    ctx.lineTo(380, 505);
+    ctx.lineTo(740, 355);
+    ctx.lineTo(1060, 480);
+    ctx.lineTo(1420, 330);
+    ctx.lineTo(1820, 470);
+    ctx.lineTo(2400, 390);
+    ctx.lineTo(2400, 660);
+    ctx.lineTo(-200, 660);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
     // Bubbling molten magma river below the chasm
     const lavaGrad = ctx.createLinearGradient(0, 815, 0, 960);
     lavaGrad.addColorStop(0, 'rgba(185, 28, 28, 0.85)');
@@ -1436,6 +1729,17 @@ export class BattleEngine {
     ctx.lineTo(460, 980);
     ctx.closePath();
     ctx.fill();
+
+    // Glowing magma blisters along river surface
+    for (let i = 0; i < 9; i++) {
+      const bx = 560 + i * 132 + Math.sin(t * 0.7 + i) * 18;
+      const bCycle = (t * 0.8 + i * 0.37) % 1;
+      const br = 4 + bCycle * 10;
+      ctx.fillStyle = `rgba(254, 240, 138, ${(1 - bCycle) * 0.75})`;
+      ctx.beginPath();
+      ctx.ellipse(bx, 852 - bCycle * 6, br, br * 0.45, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Helper for basalt volcanic cliff blocks with magma fissures
     const drawBasaltCliff = (isLeft: boolean) => {
@@ -1603,7 +1907,7 @@ export class BattleEngine {
     }
     ctx.stroke();
 
-    // 3D-beveled bridge deck planks with warm lava bounce highlight underneath
+      // 3D-beveled bridge deck planks with warm lava bounce highlight underneath
     for (let x = 560; x <= 1640; x += 36) {
       const y = this.getGroundYAt(x);
       const plankGrad = ctx.createLinearGradient(x, y - 4, x, y + 7);
@@ -1615,6 +1919,18 @@ export class BattleEngine {
       ctx.strokeStyle = '#090d14';
       ctx.lineWidth = 1.4;
       ctx.strokeRect(x - 14, y - 3.5, 28, 10);
+    }
+
+    // Persistent explosion scorch marks on basalt cliff platforms
+    for (const sc of this.scorchMarks) {
+      const sg = ctx.createRadialGradient(sc.x, sc.y, 2, sc.x, sc.y, sc.radius);
+      sg.addColorStop(0, 'rgba(9, 9, 11, 0.92)');
+      sg.addColorStop(0.5, 'rgba(124, 45, 18, 0.55)');
+      sg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.ellipse(sc.x, sc.y + 1, sc.radius, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
@@ -1700,19 +2016,35 @@ export class BattleEngine {
     let vx = Math.cos(rad) * speed * shooter.facing;
     let vy = -Math.sin(rad) * speed;
 
-    const dots = 14;
-    const dt = 0.042;
+    // Subtle charge tension ring around throwing hand while aiming
+    if (this.isDragging) {
+      ctx.save();
+      ctx.strokeStyle = weapon.coreColor;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, 14 + (this.aimPowerPct / 100) * 14, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const dots = 16;
+    const dt = 0.036;
+    const windAccel = this.wind * 42 * weapon.windFactor;
     for (let i = 1; i <= dots; i++) {
+      vx += windAccel * dt;
       vy += GRAVITY * weapon.gravityScale * dt;
       x += vx * dt;
       y += vy * dt;
 
       const alpha = (1 - i / (dots + 1)) * 0.85;
-      ctx.fillStyle = `rgba(251, 191, 36, ${alpha})`;
+      ctx.fillStyle = i <= 4 ? weapon.coreColor : `rgba(251, 191, 36, ${alpha})`;
+      ctx.globalAlpha = i <= 4 ? 0.9 : alpha;
       ctx.beginPath();
-      ctx.arc(x, y, 4.2 - i * 0.18, 0, Math.PI * 2);
+      ctx.arc(x, y, 4.4 - i * 0.17, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.globalAlpha = 1;
   }
 
   private drawProjectile(ctx: CanvasRenderingContext2D, p: ProjectileState): void {

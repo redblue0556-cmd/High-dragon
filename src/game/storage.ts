@@ -88,13 +88,18 @@ export function applyBattleSummaryToProfile(
   const isWin = summary.winner === localSlot;
   const nextMissions = { ...profile.missions };
 
+  const myHeadshots =
+    localSlot === 'P2' ? (summary.p2Headshots ?? 0) : summary.p1Headshots;
+  const myDistance =
+    localSlot === 'P2' ? (summary.p2MaxDistanceMeters ?? 0) : summary.maxDistanceMeters;
+
   for (const def of DAILY_MISSIONS) {
     const current = nextMissions[def.id] ?? { id: def.id, progress: 0, claimed: false };
     let add = 0;
     if (def.metric === 'wins' && isWin) add = 1;
-    if (def.metric === 'headshots') add = summary.p1Headshots;
+    if (def.metric === 'headshots') add = myHeadshots;
     if (def.metric === 'destructibles') add = summary.destructiblesBroken;
-    if (def.metric === 'longshots' && summary.maxDistanceMeters >= 35) add = 1;
+    if (def.metric === 'longshots' && myDistance >= 35) add = 1;
     nextMissions[def.id] = {
       ...current,
       progress: Math.min(def.target, current.progress + add),
@@ -109,9 +114,9 @@ export function applyBattleSummaryToProfile(
     stats: {
       wins: profile.stats.wins + (isWin ? 1 : 0),
       matches: profile.stats.matches + 1,
-      headshots: profile.stats.headshots + summary.p1Headshots,
+      headshots: profile.stats.headshots + myHeadshots,
       destructiblesBroken: profile.stats.destructiblesBroken + summary.destructiblesBroken,
-      bestHitDistance: Math.max(profile.stats.bestHitDistance, summary.maxDistanceMeters),
+      bestHitDistance: Math.max(profile.stats.bestHitDistance, myDistance),
     },
   };
 }
