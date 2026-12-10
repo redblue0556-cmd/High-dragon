@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Maximize2, Smartphone } from 'lucide-react';
+import { isMobilePortraitViewport } from '../game/viewport';
 
 export async function requestLandscapeFullscreen(): Promise<void> {
   try {
@@ -24,72 +24,76 @@ export async function requestLandscapeFullscreen(): Promise<void> {
   }
 }
 
-export function RotatePrompt() {
-  const [isPortraitMobile, setIsPortraitMobile] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
+export async function tryLockLandscapeOnly(): Promise<void> {
+  try {
+    const orientation = screen.orientation as ScreenOrientation & {
+      lock?: (orientation: 'landscape' | 'landscape-primary') => Promise<void>;
+    };
+    if (orientation?.lock) {
+      await orientation.lock('landscape');
+    }
+  } catch {
+    // Ignored — CSS auto-landscape rotation handles portrait viewports seamlessly
+  }
+}
+
+export function useAutoLandscape(): {
+  isAutoLandscape: boolean;
+  vpWidth: number;
+  vpHeight: number;
+} {
+  const [state, setState] = useState(() => ({
+    isAutoLandscape: isMobilePortraitViewport(),
+    vpWidth: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    vpHeight: typeof window !== 'undefined' ? window.innerHeight : 720,
+  }));
 
   useEffect(() => {
-    const check = () => {
-      const portrait = window.innerHeight > window.innerWidth;
-      const mobileSized = window.innerWidth <= 900;
-      setIsPortraitMobile(portrait && mobileSized);
-      if (!portrait) {
-        setDismissed(false);
-      }
+    tryLockLandscapeOnly();
+
+    const update = () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const auto = isMobilePortraitViewport();
+      setState((prev) => {
+        if (prev.isAutoLandscape === auto && prev.vpWidth === w && prev.vpHeight === h) {
+          return prev;
+        }
+        return { isAutoLandscape: auto, vpWidth: w, vpHeight: h };
+      });
     };
-    check();
-    window.addEventListener('resize', check);
-    window.addEventListener('orientationchange', check);
+
+    const onFirstTouch = () => {
+      if (isMobilePortraitViewport()) {
+        requestLandscapeFullscreen();
+      } else {
+        tryLockLandscapeOnly();
+      }
+      window.removeEventListener('pointerdown', onFirstTouch);
+    };
+
+    update();
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    window.addEventListener('pointerdown', onFirstTouch, { passive: true });
     return () => {
-      window.removeEventListener('resize', check);
-      window.removeEventListener('orientationchange', check);
+      window.removeEventListener('resize', update);
+      window.removeEventListener('orientationchange', update);
+      window.removeEventListener('pointerdown', onFirstTouch);
     };
   }, []);
 
-  if (!isPortraitMobile || dismissed) return null;
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    return () => cancelAnimationFrame(id);
+  }, [state.isAutoLandscape, state.vpWidth, state.vpHeight]);
 
-  return (
-    <div
-      className="fixed inset-0 z-[60] flex flex-col items-center justify-center bg-[#090b10]/95 p-6 text-center"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Rotate device to landscape mode"
-    >
-      <div className="max-w-xs space-y-5 rounded-xl border border-amber-500/40 bg-[#111520] p-6 shadow-2xl">
-        <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full border border-amber-500/30 bg-amber-950/30">
-          <Smartphone className="animate-rotate-hint h-10 w-10 text-amber-400" />
-        </div>
+  return state;
+}
 
-        <div className="space-y-2">
-          <h2 className="font-display text-xl font-bold text-white">
-            Landscape Mode Recommended
-          </h2>
-          <p className="text-sm leading-relaxed text-slate-300">
-            Putar HP kamu ke posisi horizontal (landscape) untuk pengalaman duel penuh di Volcanic Dragon&apos;s Maw.
-          </p>
-        </div>
-
-        <div className="space-y-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              requestLandscapeFullscreen();
-            }}
-            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-amber-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-amber-400"
-          >
-            <Maximize2 className="h-4 w-4" />
-            <span>Lock Landscape &amp; Fullscreen</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDismissed(true)}
-            className="min-h-[40px] w-full rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
-          >
-            Continue Anyway
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+export function RotatePrompt() {
+  // Game automatically enters landscape orientation via useAutoLandscape + native lock
+  return null;
 }

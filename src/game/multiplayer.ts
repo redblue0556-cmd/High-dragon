@@ -1,3 +1,4 @@
+import { pickRandomMapId } from './maps';
 import { GLOBAL_MQTT_BROKERS, MqttWssSession } from './mqttRelay';
 import { CharacterId, RoomSnapshot, WeaponId } from './types';
 
@@ -12,6 +13,7 @@ export type MultiplayerEvent =
   | { type: 'room:error'; message: string }
   | { type: 'match:started'; room: RoomSnapshot }
   | { type: 'weapon:switched'; slot: 'P1' | 'P2'; weaponId: WeaponId }
+  | { type: 'step:moved'; slot: 'P1' | 'P2'; dir: -1 | 1 }
   | { type: 'aim:synced'; slot: 'P1' | 'P2'; angleDeg: number; powerPct: number; pulling: boolean }
   | {
       type: 'shot:fired';
@@ -251,6 +253,7 @@ class MultiplayerClient {
       room.turn = 'P1';
       room.round = 1;
       room.wind = rollWind();
+      room.mapId = pickRandomMapId();
       room.turnSeq = 0;
       const snap = cloneRoom(room);
       const ev = { type: 'match:started', room: snap } as const;
@@ -263,6 +266,14 @@ class MultiplayerClient {
       const weaponId = String(msg.weaponId || room.p2.weaponId) as WeaponId;
       room.p2.weaponId = weaponId;
       const ev = { type: 'weapon:switched', slot: 'P2', weaponId } as const;
+      this.broadcastFromHost(ev);
+      this.handleIncomingEvent(ev);
+      return;
+    }
+
+    if (type === 'step:move' && room.status === 'PLAYING' && room.turn === 'P2') {
+      const dir: -1 | 1 = Number(msg.dir) < 0 ? -1 : 1;
+      const ev = { type: 'step:moved', slot: 'P2', dir } as const;
       this.broadcastFromHost(ev);
       this.handleIncomingEvent(ev);
       return;
@@ -398,6 +409,7 @@ class MultiplayerClient {
           turn: 'P1',
           round: 1,
           wind: rollWind(),
+          mapId: pickRandomMapId(),
           turnSeq: 0,
           p1: {
             slot: 'P1',
@@ -631,6 +643,7 @@ class MultiplayerClient {
         this.relayHostRoom.turn = 'P1';
         this.relayHostRoom.round = 1;
         this.relayHostRoom.wind = rollWind();
+        this.relayHostRoom.mapId = pickRandomMapId();
         this.relayHostRoom.turnSeq = 0;
         const snap = cloneRoom(this.relayHostRoom);
         const ev = { type: 'match:started', room: snap } as const;
@@ -702,6 +715,27 @@ class MultiplayerClient {
     }
 
     this.sendLegacy({ type: 'weapon:switch', weaponId });
+  }
+
+  public stepMove(dir: -1 | 1): void {
+    if (!this.currentRoom) return;
+
+    if (this.transport === 'relay' && this.mqttSession) {
+      if (this.mySlot === 'P1' && this.relayHostRoom && this.relayHostRoom.turn === 'P1') {
+        const ev = { type: 'step:moved', slot: 'P1', dir } as const;
+        this.broadcastFromHost(ev);
+        this.handleIncomingEvent(ev);
+      } else if (this.mySlot === 'P2') {
+        this.mqttSession.publish(this.roomTopicC2H(this.currentRoom.code), {
+          type: 'step:move',
+          clientId: this.clientId,
+          dir,
+        });
+      }
+      return;
+    }
+
+    this.sendLegacy({ type: 'step:move', dir });
   }
 
   public syncAim(angleDeg: number, powerPct: number, pulling: boolean): void {

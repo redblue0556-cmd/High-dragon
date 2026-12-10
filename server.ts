@@ -36,13 +36,28 @@ interface RoomState {
   turn: 'P1' | 'P2';
   round: number;
   wind: number;
+  mapId: string;
   turnSeq: number;
   eventSeq: number;
   events: RoomEventRecord[];
   createdAt: number;
 }
 
+const MAP_POOL = [
+  'volcanic_maw',
+  'glacial_spire',
+  'desert_oasis',
+];
+
 const rooms = new Map<string, RoomState>();
+let lastServerMap: string | null = null;
+
+function pickRandomMap(): string {
+  const pool = lastServerMap ? MAP_POOL.filter((m) => m !== lastServerMap) : MAP_POOL;
+  const chosen = pool[Math.floor(Math.random() * pool.length)];
+  lastServerMap = chosen;
+  return chosen;
+}
 
 function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -64,6 +79,7 @@ function serializeRoom(room: RoomState) {
     turn: room.turn,
     round: room.round,
     wind: room.wind,
+    mapId: room.mapId,
     turnSeq: room.turnSeq,
     p1: {
       slot: room.p1.slot,
@@ -128,6 +144,7 @@ function createRoomForPlayer(msg: Record<string, unknown>, ws: WebSocket | null)
     turn: 'P1',
     round: 1,
     wind: rollWind(),
+    mapId: pickRandomMap(),
     turnSeq: 0,
     eventSeq: 0,
     events: [],
@@ -212,6 +229,7 @@ function handleRoomAction(
     room.turn = 'P1';
     room.round = 1;
     room.wind = rollWind();
+    room.mapId = pickRandomMap();
     room.turnSeq = 0;
     broadcastRoom(room, { type: 'match:started', room: serializeRoom(room) });
     return;
@@ -222,6 +240,7 @@ function handleRoomAction(
     room.turn = 'P1';
     room.round = 1;
     room.wind = rollWind();
+    room.mapId = pickRandomMap();
     room.turnSeq = 0;
     broadcastRoom(room, { type: 'match:started', room: serializeRoom(room) });
     return;
@@ -231,6 +250,12 @@ function handleRoomAction(
     const weaponId = String(msg.weaponId || player.weaponId);
     player.weaponId = weaponId;
     broadcastRoom(room, { type: 'weapon:switched', slot, weaponId }, slot);
+    return;
+  }
+
+  if (type === 'step:move' && room.status === 'PLAYING' && room.turn === slot) {
+    const dir = Number(msg.dir) < 0 ? -1 : 1;
+    broadcastRoom(room, { type: 'step:moved', slot, dir }, slot);
     return;
   }
 

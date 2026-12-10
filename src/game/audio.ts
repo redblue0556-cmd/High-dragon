@@ -1,4 +1,4 @@
-import { WeaponCategory } from './types';
+import { WeaponCategory, WeaponThrowStyle } from './types';
 
 class GameAudioEngine {
   private ctx: AudioContext | null = null;
@@ -132,6 +132,104 @@ class GameAudioEngine {
       osc.start(t);
       osc.stop(t + 0.24);
     });
+  }
+
+  public playThrowCharge(category: WeaponCategory, throwStyle: WeaponThrowStyle = 'aura'): void {
+    const audio = this.ensureContext();
+    if (!audio) return;
+    const { ctx, out } = audio;
+    const t = ctx.currentTime;
+
+    if (throwStyle === 'knife') {
+      // Crisp metallic sheath draw "shing"
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1420, t);
+      osc.frequency.exponentialRampToValueAtTime(3400, t + 0.14);
+      gain.gain.setValueAtTime(0.004, t);
+      gain.gain.linearRampToValueAtTime(0.085, t + 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      osc.connect(gain).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.25);
+
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.createNoiseBuffer(ctx, 0.2);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.Q.value = 5.5;
+      filter.frequency.setValueAtTime(2200, t);
+      filter.frequency.exponentialRampToValueAtTime(4800, t + 0.16);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.004, t);
+      nGain.gain.linearRampToValueAtTime(0.08, t + 0.04);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+      noise.connect(filter).connect(nGain).connect(out);
+      noise.start(t);
+      noise.stop(t + 0.22);
+      return;
+    }
+
+    if (throwStyle === 'spear' || throwStyle === 'heavy') {
+      const dur = throwStyle === 'heavy' ? 0.54 : 0.44;
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.createNoiseBuffer(ctx, dur);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.Q.value = 2.0;
+      filter.frequency.setValueAtTime(throwStyle === 'heavy' ? 160 : 240, t);
+      filter.frequency.exponentialRampToValueAtTime(throwStyle === 'heavy' ? 420 : 680, t + dur);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.004, t);
+      nGain.gain.linearRampToValueAtTime(0.1, t + dur * 0.72);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      noise.connect(filter).connect(nGain).connect(out);
+      noise.start(t);
+      noise.stop(t + dur + 0.02);
+      return;
+    }
+
+    if (throwStyle === 'ordnance') {
+      const click = ctx.createOscillator();
+      const cGain = ctx.createGain();
+      click.type = 'square';
+      click.frequency.setValueAtTime(580, t);
+      click.frequency.exponentialRampToValueAtTime(210, t + 0.09);
+      cGain.gain.setValueAtTime(0.06, t);
+      cGain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+      click.connect(cGain).connect(out);
+      click.start(t);
+      click.stop(t + 0.12);
+      return;
+    }
+
+    const dur = 0.68;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = category === 'Mystical' ? 'sine' : 'triangle';
+    const startFreq = category === 'Mystical' ? 190 : 140;
+    const endFreq = category === 'Mystical' ? 760 : 520;
+    osc.frequency.setValueAtTime(startFreq, t);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, t + dur);
+    gain.gain.setValueAtTime(0.005, t);
+    gain.gain.linearRampToValueAtTime(0.09, t + dur * 0.78);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + dur + 0.04);
+    osc.connect(gain).connect(out);
+    osc.start(t);
+    osc.stop(t + dur + 0.05);
+
+    const sub = ctx.createOscillator();
+    const sGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(95, t);
+    sub.frequency.exponentialRampToValueAtTime(240, t + dur);
+    sGain.gain.setValueAtTime(0.004, t);
+    sGain.gain.linearRampToValueAtTime(0.07, t + dur * 0.7);
+    sGain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    sub.connect(sGain).connect(out);
+    sub.start(t);
+    sub.stop(t + dur + 0.02);
   }
 
   public playThrowWhoosh(category: WeaponCategory, powerPct: number): void {

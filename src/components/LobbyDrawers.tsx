@@ -119,7 +119,7 @@ export function LobbyDrawers({
       aria-modal="true"
       aria-label={drawerTitle}
     >
-      <div className="flex h-full max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-700/80 bg-[#10131b] shadow-2xl">
+      <div className="flex h-full max-h-[94%] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-700/80 bg-[#10131b] shadow-2xl">
         {/* Drawer Header */}
         <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2.5 sm:px-6 sm:py-4">
           <div>

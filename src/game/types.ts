@@ -17,6 +17,8 @@ export type CharacterId =
 
 export type WeaponCategory = 'Bladed' | 'Firearm' | 'Mystical';
 
+export type WeaponThrowStyle = 'spear' | 'knife' | 'heavy' | 'ordnance' | 'aura';
+
 export type WeaponId =
   | 'tactical_knife'
   | 'venom_kunai'
@@ -53,6 +55,10 @@ export type ScreenMode = 'LOBBY' | 'LOADING' | 'BATTLE';
 export type BattleMode = 'VS_AI' | 'LOCAL_2P' | 'ONLINE_MABAR';
 
 export type AiDifficulty = 'Acolyte' | 'Warlord' | 'Dragon King';
+
+export type MapId = 'volcanic_maw' | 'glacial_spire' | 'desert_oasis';
+
+export type HurtReactionKind = 'none' | 'stagger' | 'knockdown' | 'salto';
 
 export type LobbyDrawer = 'NONE' | 'CHARACTERS' | 'ARSENAL' | 'SHOP' | 'MISSIONS' | 'MABAR';
 
@@ -177,17 +183,30 @@ export interface BattleSummary {
 
 export interface BattleHudSnapshot {
   turn: 'P1' | 'P2';
-  phase: 'AIM' | 'AI_THINKING' | 'REMOTE_WAIT' | 'PROJECTILE' | 'EFFECT_WAIT' | 'FINISHER_SLOWMO' | 'FINISHED';
+  phase:
+    | 'AIM'
+    | 'AI_THINKING'
+    | 'REMOTE_WAIT'
+    | 'THROW_WINDUP'
+    | 'PROJECTILE'
+    | 'EFFECT_WAIT'
+    | 'FINISHER_SLOWMO'
+    | 'FINISHED';
   round: number;
   wind: number;
+  mapId: MapId;
   p1Hp: number;
   p1MaxHp: number;
   p1WeaponId: WeaponId;
+  p1Combo: number;
+  p1StepsLeft: number;
   p1LastShot: { angleDeg: number; powerPct: number } | null;
   p1DotTurns: { type: 'poison' | 'burn'; turns: number } | null;
   p2Hp: number;
   p2MaxHp: number;
   p2WeaponId: WeaponId;
+  p2Combo: number;
+  p2StepsLeft: number;
   p2LastShot: { angleDeg: number; powerPct: number } | null;
   p2DotTurns: { type: 'poison' | 'burn'; turns: number } | null;
   aimPreview: { angleDeg: number; powerPct: number; active: boolean };
@@ -210,6 +229,7 @@ export interface RoomSnapshot {
   turn: 'P1' | 'P2';
   round: number;
   wind: number;
+  mapId?: MapId;
   turnSeq: number;
   p1: RoomPlayerInfo;
   p2: RoomPlayerInfo | null;

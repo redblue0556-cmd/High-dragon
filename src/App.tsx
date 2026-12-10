@@ -19,10 +19,15 @@ import { LobbyDrawers } from './components/LobbyDrawers';
 import { LobbyStageCanvas } from './components/LobbyStageCanvas';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { requestLandscapeFullscreen, RotatePrompt } from './components/RotatePrompt';
+import {
+  requestLandscapeFullscreen,
+  RotatePrompt,
+  useAutoLandscape,
+} from './components/RotatePrompt';
 import { gameAudio } from './game/audio';
 import { BattleConfig } from './game/battleEngine';
 import { CHARACTER_LIST, CHARACTERS, DAILY_MISSIONS, WEAPONS } from './game/catalog';
+import { pickRandomMapId } from './game/maps';
 import { multiplayerClient, TransportMode } from './game/multiplayer';
 import { applyBattleSummaryToProfile, loadProfile, saveProfile } from './game/storage';
 import {
@@ -141,6 +146,7 @@ export default function App() {
         p1WeaponId: mabarRoom.p1.weaponId,
         p2CharId: mabarRoom.p2.charId,
         p2WeaponId: mabarRoom.p2.weaponId,
+        mapId: mabarRoom.mapId ?? pickRandomMapId(),
         localSlot: mabarSlot ?? 'P1',
         initialWind: mabarRoom.wind,
         onLocalFire: (angleDeg, powerPct, weaponId) => {
@@ -148,6 +154,9 @@ export default function App() {
         },
         onLocalSwitchWeapon: (weaponId) => {
           multiplayerClient.switchWeapon(weaponId);
+        },
+        onLocalStepMove: (dir) => {
+          multiplayerClient.stepMove(dir);
         },
         onLocalAimSync: (angleDeg, powerPct, pulling) => {
           multiplayerClient.syncAim(angleDeg, powerPct, pulling);
@@ -162,6 +171,7 @@ export default function App() {
       p1WeaponId: profile.equippedWeaponId,
       p2CharId: opponentCharId,
       p2WeaponId: CHARACTERS[opponentCharId].signatureWeaponId,
+      mapId: pickRandomMapId(),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [battleSeed]);
@@ -232,11 +242,29 @@ export default function App() {
     return st && st.progress >= m.target && !st.claimed;
   }).length;
 
+  const { isAutoLandscape, vpWidth, vpHeight } = useAutoLandscape();
+
   const mabarReadyToStart =
     battleMode === 'ONLINE_MABAR' && Boolean(mabarRoom && mabarRoom.p2 && mabarSlot === 'P1');
 
+  const mainStyle = isAutoLandscape
+    ? ({
+        position: 'fixed',
+        top: 0,
+        left: `${vpWidth}px`,
+        width: `${vpHeight}px`,
+        height: `${vpWidth}px`,
+        transform: 'rotate(90deg)',
+        transformOrigin: 'top left',
+      } as const)
+    : undefined;
+
   return (
-    <main className="relative h-full w-full overflow-hidden bg-[#0b0d11] text-slate-100">
+    <main
+      data-auto-landscape={isAutoLandscape ? '1' : undefined}
+      style={mainStyle}
+      className="relative h-full w-full overflow-hidden bg-[#0b0d11] text-slate-100"
+    >
       <RotatePrompt />
 
       {screen === 'LOBBY' && (
@@ -474,7 +502,7 @@ export default function App() {
                     ? mabarRoom?.p2
                       ? `${mabarRoom.p1.name} vs ${mabarRoom.p2.name}`
                       : 'Play HP vs HP / PC'
-                    : '1 Energy · Volcanic Maw'}
+                    : '1 Energy · 5 Random 3D Arenas'}
                 </p>
               </div>
             </div>
@@ -685,6 +713,7 @@ export default function App() {
         <LoadingScreen
           p1CharId={activeBattleConfig.p1CharId}
           p2CharId={activeBattleConfig.p2CharId}
+          mapId={activeBattleConfig.mapId}
           onReady={handleLoadingReady}
         />
       )}

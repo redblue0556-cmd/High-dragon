@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Box,
   ChevronDown,
   Flame,
   Pause,
@@ -14,8 +15,9 @@ import {
   Wind,
 } from 'lucide-react';
 import { gameAudio } from '../game/audio';
-import { BattleConfig, BattleEngine } from '../game/battleEngine';
+import { BattleConfig, BattleEngine, CameraViewMode } from '../game/battleEngine';
 import { CHARACTERS, WEAPONS } from '../game/catalog';
+import { ARENA_MAPS } from '../game/maps';
 import { multiplayerClient } from '../game/multiplayer';
 import { BattleHudSnapshot, BattleSummary, RoomSnapshot, WeaponId } from '../game/types';
 import { CharacterPortrait } from './CharacterPortrait';
@@ -31,6 +33,12 @@ interface BattleViewProps {
   onExitToLobby: () => void;
 }
 
+const CAMERA_MODES: { id: CameraViewMode; label: string }[] = [
+  { id: '2.5D', label: '2.5D' },
+  { id: '3D', label: '3D' },
+  { id: '4D', label: '4D' },
+];
+
 export function BattleView({
   config,
   unlockedWeapons,
@@ -41,9 +49,10 @@ export function BattleView({
   onRestart,
   onExitToLobby,
 }: BattleViewProps) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<BattleEngine | null>(null);
   const [weaponMenuOpen, setWeaponMenuOpen] = useState(false);
+  const [cameraMode, setCameraMode] = useState<CameraViewMode>('2.5D');
   const [summary, setSummary] = useState<BattleSummary | null>(null);
   const [peerDisconnected, setPeerDisconnected] = useState(false);
 
@@ -54,14 +63,19 @@ export function BattleView({
     phase: config.mode === 'ONLINE_MABAR' && localSlot === 'P2' ? 'REMOTE_WAIT' : 'AIM',
     round: 1,
     wind: config.initialWind ?? 0,
+    mapId: config.mapId ?? 'volcanic_maw',
     p1Hp: CHARACTERS[config.p1CharId].maxHp,
     p1MaxHp: CHARACTERS[config.p1CharId].maxHp,
     p1WeaponId: config.p1WeaponId,
+    p1Combo: 0,
+    p1StepsLeft: 2,
     p1LastShot: null,
     p1DotTurns: null,
     p2Hp: CHARACTERS[config.p2CharId].maxHp,
     p2MaxHp: CHARACTERS[config.p2CharId].maxHp,
     p2WeaponId: config.p2WeaponId,
+    p2Combo: 0,
+    p2StepsLeft: 2,
     p2LastShot: null,
     p2DotTurns: null,
     aimPreview: { angleDeg: 34, powerPct: 68, active: true },
@@ -70,18 +84,11 @@ export function BattleView({
   });
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const handleResize = () => {
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
-    };
-    handleResize();
-    window.addEventListener('resize', handleResize);
+    const viewport = viewportRef.current;
+    if (!viewport) return;
 
     const engine = new BattleEngine(
-      canvas,
+      viewport,
       config,
       (snapshot) => setHud(snapshot),
       (matchSummary) => {
@@ -111,6 +118,10 @@ export function BattleView({
           if (ev.slot !== localSlot) {
             engine.applyRemoteWeaponSwitch(ev.slot, ev.weaponId);
           }
+        } else if (ev.type === 'step:moved') {
+          if (ev.slot !== localSlot) {
+            engine.applyRemoteStepMove(ev.slot, ev.dir);
+          }
         } else if (ev.type === 'aim:synced') {
           if (ev.slot !== localSlot) {
             engine.applyRemoteAim(ev.slot, ev.angleDeg, ev.powerPct, ev.pulling);
@@ -139,7 +150,6 @@ export function BattleView({
     return () => {
       unsubscribeMp?.();
       window.removeEventListener('keydown', handleKey);
-      window.removeEventListener('resize', handleResize);
       engine.dispose();
       engineRef.current = null;
     };
@@ -155,6 +165,8 @@ export function BattleView({
   const p2DisplayName =
     config.mode === 'ONLINE_MABAR' && mabarRoom?.p2 ? mabarRoom.p2.name : p2Def.codeName;
 
+  const activeMapDef = ARENA_MAPS[hud.mapId];
+  const activeStepsLeft = hud.turn === 'P1' ? hud.p1StepsLeft : hud.p2StepsLeft;
   const activeTurnWeaponId = hud.turn === 'P1' ? hud.p1WeaponId : hud.p2WeaponId;
   const isLocalTurn =
     config.mode === 'ONLINE_MABAR'
@@ -168,6 +180,12 @@ export function BattleView({
     const next = !hud.isPaused;
     engineRef.current.setPaused(next);
     setWeaponMenuOpen(false);
+  };
+
+  const handleCameraSwitch = (mode: CameraViewMode) => {
+    gameAudio.playUiClick();
+    setCameraMode(mode);
+    engineRef.current?.setCameraMode(mode);
   };
 
   const turnLabel =
@@ -194,13 +212,13 @@ export function BattleView({
           : 'DEFEAT';
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#0a0c12]">
-      {/* Isolated 60fps Canvas Viewport */}
-      <canvas ref={canvasRef} className="block h-full w-full touch-none" />
+    <div className="relative h-full w-full overflow-hidden bg-[#090b12]">
+      {/* Isolated 3D/4D WebGL Viewport Container */}
+      <div ref={viewportRef} className="relative block h-full w-full touch-none" />
 
-      {/* Unobtrusive Top & Bottom Perimeter HUD (pointer-events-none wrapper) */}
+      {/* Unobtrusive Top & Bottom Perimeter HUD (pointer-events-none wrapper, opaque panels without blur over WebGL) */}
       <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between px-[max(0.75rem,env(safe-area-inset-left))] py-2.5 pr-[max(0.75rem,env(safe-area-inset-right))] sm:p-4">
-        {/* Top Row: P1 Status | Wind & Round | P2 Status + Controls */}
+        {/* Top Row: P1 Status | Wind & 2.5D/3D/4D Camera | P2 Status + Controls */}
         <div className="flex items-start justify-between gap-2 sm:gap-3">
           {/* Player 1 Cluster */}
           <div className="pointer-events-auto flex w-40 flex-col gap-1 sm:w-64">
@@ -230,6 +248,11 @@ export function BattleView({
                   <span>
                     P1{config.mode === 'ONLINE_MABAR' && localSlot === 'P1' ? ' (You)' : ''}
                   </span>
+                  {hud.p1Combo >= 2 && (
+                    <span className="font-mono-num font-bold text-amber-400">
+                      x{hud.p1Combo}
+                    </span>
+                  )}
                   {hud.p1DotTurns && (
                     <span className="flex items-center gap-0.5 text-amber-300">
                       {hud.p1DotTurns.type === 'poison' ? (
@@ -250,27 +273,48 @@ export function BattleView({
             </div>
           </div>
 
-          {/* Center Wind & Round Compass */}
-          <div className="flex flex-col items-center rounded-lg border border-slate-700/80 bg-[#0d1018]/90 px-2.5 py-1 text-center shadow-lg sm:px-4 sm:py-2">
-            <span className="whitespace-nowrap text-[10px] font-medium tracking-wider text-slate-400 sm:text-[11px]">
-              R<span className="font-mono-num text-amber-400">{hud.round}</span>
-              <span className="mx-1" aria-hidden="true">
-                ·
+          {/* Center Wind & Round Compass + 2.5D/3D/4D Camera Switch */}
+          <div className="pointer-events-auto flex flex-col items-center gap-1.5">
+            <div className="flex flex-col items-center rounded-lg border border-slate-700/80 bg-[#0d1018]/95 px-2.5 py-1 text-center shadow-lg sm:px-4 sm:py-1.5">
+              <span className="whitespace-nowrap text-[10px] font-medium tracking-wider text-slate-400 sm:text-[11px]">
+                R<span className="font-mono-num text-amber-400">{hud.round}</span>
+                <span className="mx-1" aria-hidden="true">
+                  ·
+                </span>
+                {turnLabel}
+                <span className="mx-1 hidden sm:inline" aria-hidden="true">
+                  ·
+                </span>
+                <span className="hidden text-slate-300 sm:inline">{activeMapDef.name}</span>
               </span>
-              {turnLabel}
-              <span className="mx-1 hidden sm:inline" aria-hidden="true">
-                ·
-              </span>
-              <span className="font-mono-num hidden text-slate-300 sm:inline">47m</span>
-            </span>
 
-            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-100 sm:mt-0.5 sm:gap-2 sm:text-sm">
-              <Wind className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
-              {hud.wind < 0 ? <ArrowLeft className="h-3.5 w-3.5 text-amber-400 sm:h-4 sm:w-4" /> : null}
-              <span className="font-mono-num whitespace-nowrap">
-                {Math.abs(hud.wind).toFixed(1)} m/s
-              </span>
-              {hud.wind >= 0 ? <ArrowRight className="h-3.5 w-3.5 text-amber-400 sm:h-4 sm:w-4" /> : null}
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-100 sm:mt-0.5 sm:gap-2 sm:text-sm">
+                <Wind className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
+                {hud.wind < 0 ? <ArrowLeft className="h-3.5 w-3.5 text-amber-400 sm:h-4 sm:w-4" /> : null}
+                <span className="font-mono-num whitespace-nowrap">
+                  {Math.abs(hud.wind).toFixed(1)} m/s
+                </span>
+                {hud.wind >= 0 ? <ArrowRight className="h-3.5 w-3.5 text-amber-400 sm:h-4 sm:w-4" /> : null}
+              </div>
+            </div>
+
+            {/* Dimension Perspective Toggle: 2.5D | 3D | 4D */}
+            <div className="flex items-center gap-0.5 rounded-lg border border-slate-700/80 bg-[#0d1018]/95 p-0.5 text-[10px] font-bold">
+              <Box className="mx-1 h-3 w-3 text-amber-400" />
+              {CAMERA_MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => handleCameraSwitch(m.id)}
+                  className={`rounded px-2 py-0.5 transition-colors ${
+                    cameraMode === m.id
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -294,6 +338,11 @@ export function BattleView({
                     />
                   </div>
                   <div className="mt-0.5 flex items-center justify-end gap-1.5 text-[10px] text-slate-300 sm:text-[11px]">
+                    {hud.p2Combo >= 2 && (
+                      <span className="font-mono-num font-bold text-amber-400">
+                        x{hud.p2Combo}
+                      </span>
+                    )}
                     {hud.p2DotTurns && (
                       <span className="text-amber-300">
                         {hud.p2DotTurns.type === 'poison' ? 'Poison' : 'Burn'}
@@ -322,7 +371,7 @@ export function BattleView({
                 type="button"
                 onClick={onToggleMute}
                 aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
-                className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-[#0d1018]/90 text-slate-200 hover:border-amber-400 sm:h-10 sm:w-10"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-[#0d1018]/95 text-slate-200 hover:border-amber-400 sm:h-10 sm:w-10"
               >
                 {isMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
               </button>
@@ -330,7 +379,7 @@ export function BattleView({
                 type="button"
                 onClick={togglePause}
                 aria-label="Pause duel"
-                className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-[#0d1018]/90 text-slate-200 hover:border-amber-400 sm:h-10 sm:w-10"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-[#0d1018]/95 text-slate-200 hover:border-amber-400 sm:h-10 sm:w-10"
               >
                 <Pause className="h-4 w-4" />
               </button>
@@ -341,14 +390,14 @@ export function BattleView({
         {/* Center Banner (Round / Finisher / Mabar Disconnect Alert) */}
         <div className="flex flex-col items-center gap-2">
           {peerDisconnected && config.mode === 'ONLINE_MABAR' && !summary && (
-            <div className="flex items-center gap-2 rounded-lg border border-rose-500/50 bg-rose-950/85 px-4 py-1.5 text-xs font-semibold text-rose-200 shadow-lg">
+            <div className="flex items-center gap-2 rounded-lg border border-rose-500/50 bg-rose-950/90 px-4 py-1.5 text-xs font-semibold text-rose-200 shadow-lg">
               <Radio className="h-3.5 w-3.5 animate-pulse" />
               <span>Opponent disconnected — waiting for reconnect...</span>
             </div>
           )}
 
           {hud.bannerText && (
-            <div className="rounded-lg border border-amber-500/50 bg-[#0b0d14]/90 px-5 py-1.5 shadow-[0_0_30px_rgba(249,115,22,0.4)] sm:px-6 sm:py-2">
+            <div className="rounded-lg border border-amber-500/50 bg-[#0b0d14]/95 px-5 py-1.5 shadow-[0_0_30px_rgba(249,115,22,0.4)] sm:px-6 sm:py-2">
               <span className="font-display text-lg font-extrabold tracking-widest text-amber-400 sm:text-2xl">
                 {hud.bannerText}
               </span>
@@ -360,7 +409,7 @@ export function BattleView({
         <div className="flex items-end justify-between gap-2 sm:gap-3">
           <div className="pointer-events-auto relative">
             {weaponMenuOpen && canSwitchWeapon && (
-              <div className="dragon-scroll mb-2 grid max-h-[55dvh] w-64 gap-1.5 overflow-y-auto rounded-lg border border-slate-700 bg-[#10131c] p-2 shadow-2xl sm:w-72">
+              <div className="dragon-scroll mb-2 grid max-h-[210px] w-64 gap-1.5 overflow-y-auto rounded-lg border border-slate-700 bg-[#10131c] p-2 shadow-2xl sm:max-h-[260px] sm:w-72">
                 {unlockedWeapons.map((wId) => {
                   const w = WEAPONS[wId];
                   const active = wId === activeTurnWeaponId;
@@ -395,8 +444,8 @@ export function BattleView({
               }}
               className={`flex min-h-[40px] items-center gap-2 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors sm:min-h-[42px] sm:px-3.5 sm:py-2 ${
                 canSwitchWeapon
-                  ? 'border-slate-700 bg-[#0d1018]/90 text-slate-100 hover:border-amber-400'
-                  : 'cursor-not-allowed border-slate-800 bg-[#0d1018]/60 text-slate-500'
+                  ? 'border-slate-700 bg-[#0d1018]/95 text-slate-100 hover:border-amber-400'
+                  : 'cursor-not-allowed border-slate-800 bg-[#0d1018]/70 text-slate-500'
               }`}
             >
               <span>{WEAPONS[activeTurnWeaponId].name}</span>
@@ -405,7 +454,7 @@ export function BattleView({
           </div>
 
           {hud.aimPreview.active && (
-            <div className="pointer-events-auto flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#0d1018]/92 px-2 py-1 text-xs text-slate-200 sm:gap-2.5 sm:px-3 sm:py-1.5">
+            <div className="pointer-events-auto flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#0d1018]/95 px-2 py-1 text-xs text-slate-200 sm:gap-2.5 sm:px-3 sm:py-1.5">
               <div className="flex items-center gap-1">
                 <button
                   type="button"
@@ -460,6 +509,32 @@ export function BattleView({
                 </button>
               </div>
 
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={activeStepsLeft <= 0}
+                  onClick={() => engineRef.current?.stepMove(-1)}
+                  aria-label="Step left"
+                  title="Step Left (Q)"
+                  className="flex h-7 w-7 items-center justify-center rounded border border-slate-700 bg-slate-900 font-bold text-slate-200 hover:border-emerald-400 disabled:opacity-40"
+                >
+                  &lt;
+                </button>
+                <span className="font-mono-num px-0.5 text-[11px] text-emerald-400">
+                  {activeStepsLeft}
+                </span>
+                <button
+                  type="button"
+                  disabled={activeStepsLeft <= 0}
+                  onClick={() => engineRef.current?.stepMove(1)}
+                  aria-label="Step right"
+                  title="Step Right (E)"
+                  className="flex h-7 w-7 items-center justify-center rounded border border-slate-700 bg-slate-900 font-bold text-slate-200 hover:border-emerald-400 disabled:opacity-40"
+                >
+                  &gt;
+                </button>
+              </div>
+
               <button
                 type="button"
                 onClick={() => engineRef.current?.triggerManualFire()}
@@ -477,7 +552,7 @@ export function BattleView({
           ) : (
             <>
               <p className="hidden text-xs text-slate-400 xl:block">
-                Drag to Aim &amp; Throw · W/S Angle · A/D Power · Space Fire · Esc Pause
+                Left Drag Aim &amp; Throw · Right Drag 3D Orbit · W/S Angle · A/D Power · Q/E Move · Space Fire
               </p>
               <p className="text-[11px] text-slate-300 xl:hidden">
                 Drag &amp; release to throw
@@ -489,7 +564,7 @@ export function BattleView({
 
       {/* Pause Modal */}
       {hud.isPaused && !summary && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4">
           <div className="w-full max-w-sm space-y-5 rounded-xl border border-slate-700 bg-[#10131c] p-6 text-center shadow-2xl">
             <h2 className="font-display text-2xl font-bold text-white">Duel Paused</h2>
             <p className="text-sm text-slate-400">
@@ -532,11 +607,11 @@ export function BattleView({
 
       {/* Victory / Defeat Summary Modal */}
       {summary && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4">
           <div className="w-full max-w-md space-y-5 rounded-xl border border-amber-500/40 bg-[#10131c] p-6 shadow-2xl">
             <div className="text-center">
               <p className="text-xs font-medium tracking-wider text-amber-400">
-                Volcanic Dragon&apos;s Maw · {summary.roundsPlayed} Rounds
+                {activeMapDef.name} · {summary.roundsPlayed} Rounds
               </p>
               <h2 className="mt-1 font-display text-3xl font-extrabold text-white">
                 {summaryHeadline}
