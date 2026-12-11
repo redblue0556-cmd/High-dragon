@@ -4,7 +4,17 @@
 
 ---
 
-## 1. Menjalankan Web & Menghubungkan Domain `highdragon.com`
+## 1. Publikasi Web Publik melalui GitHub Pages
+
+Workflow `.github/workflows/pages.yml` otomatis membangun dan menerbitkan aplikasi setiap kali ada perubahan di branch `main`. Setelah deployment berhasil, situs dapat dibuka di:
+
+**https://redblue0556-cmd.github.io/High-dragon/**
+
+GitHub Pages hanya melayani frontend statis. Fallback multiplayer yang menggunakan endpoint `/ws` dan `/api` memerlukan server Node.js terpisah seperti dijelaskan di bawah.
+
+---
+
+## 2. Menjalankan Web & Menghubungkan Domain `highdragon.com`
 
 1. Build aplikasi produksi:
    ```bash
@@ -18,7 +28,7 @@
 
 ---
 
-## 2. Upload ke GitHub & Otomatis Jadi Android `.apk`
+## 3. Upload ke GitHub & Otomatis Jadi Android `.apk`
 
 Project ini sudah dilengkapi workflow **GitHub Actions** (`.github/workflows/android-apk.yml`) dan konfigurasi **Capacitor** (`capacitor.config.ts`).
 

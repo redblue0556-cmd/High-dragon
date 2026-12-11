@@ -1,7 +1,9 @@
 import { CharacterDef, CharacterId, MissionDef, WeaponDef, WeaponId } from './types';
 
-export const LOBBY_BG_URL = '/src/assets/images/dragon_spire_lobby_bg_1795348110389.jpg';
-export const ARENA_BG_URL = '/src/assets/images/volcanic_maw_arena_bg_1795348109889.jpg';
+const IMAGE_BASE_URL = `${import.meta.env.BASE_URL}src/assets/images/`;
+
+export const LOBBY_BG_URL = `${IMAGE_BASE_URL}dragon_spire_lobby_bg_1795348110389.jpg`;
+export const ARENA_BG_URL = `${IMAGE_BASE_URL}volcanic_maw_arena_bg_1795348109889.jpg`;
 
 export const CHARACTERS: Record<CharacterId, CharacterDef> = {
   viper: {
@@ -17,7 +19,7 @@ export const CHARACTERS: Record<CharacterId, CharacterDef> = {
     accentHex: '#10b981',
     secondaryHex: '#34d399',
     unlockCostGold: 0,
-    portraitUrl: '/src/assets/images/portrait_viper_1795348109721.jpg',
+    portraitUrl: `${IMAGE_BASE_URL}portrait_viper_1795348109721.jpg`,
     visual: {
       primary: '#1e293b',
       secondary: '#3f2e21',
@@ -42,7 +44,7 @@ export const CHARACTERS: Record<CharacterId, CharacterDef> = {
     accentHex: '#38bdf8',
     secondaryHex: '#60a5fa',
     unlockCostGold: 0,
-    portraitUrl: '/src/assets/images/portrait_ironclad_1795348109627.jpg',
+    portraitUrl: `${IMAGE_BASE_URL}portrait_ironclad_1795348109627.jpg`,
     visual: {
       primary: '#334155',
       secondary: '#1e293b',
@@ -67,7 +69,7 @@ export const CHARACTERS: Record<CharacterId, CharacterDef> = {
     accentHex: '#f97316',
     secondaryHex: '#fbbf24',
     unlockCostGold: 220,
-    portraitUrl: '/src/assets/images/portrait_ignis_1795348110821.jpg',
+    portraitUrl: `${IMAGE_BASE_URL}portrait_ignis_1795348110821.jpg`,
     visual: {
       primary: '#7f1d1d',
       secondary: '#292524',
